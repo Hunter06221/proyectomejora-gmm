@@ -4,7 +4,7 @@ import { LIVE_TABLES, MIN_REFRESH_MS, REFRESH_EVERY_MS, debeRefrescar } from './
 import type { Profile, Tables, TableName } from './types';
 
 type Data = { [K in TableName]: Tables[K][] };
-const empty: Data = { profiles: [], areas: [], assets: [], assignments: [], failures: [], feedback: [], plans: [], work_orders: [], cost_docs: [] };
+const empty: Data = { profiles: [], areas: [], assets: [], assignments: [], failures: [], feedback: [], plans: [], work_orders: [], cost_docs: [], inventory_items: [], inventory_movements: [] };
 const NAMES = Object.keys(empty) as TableName[];
 
 interface Ctx {

@@ -25,6 +25,14 @@ Proyecto `rhwfkdtbjpahfnwnrelv`: tablas, RLS, bucket `failure-photos` y datos in
 3. *Deploy*. Con la URL resultante (`https://<proyecto>.vercel.app` o tu dominio) ve a Supabase → Authentication → URL Configuration: pon esa URL como **Site URL** y agrégala en **Redirect URLs** (la usa el correo de recuperación de contraseña).
 4. Abre la URL en el celular: *Compartir → Agregar a pantalla de inicio* instala la PWA; la cámara requiere HTTPS (Vercel lo da).
 
+## Inventario (repuestos, insumos y herramientas)
+Sección *Inventario* (Mantención, Consulta y administradores): búsqueda y filtros por tipo, Lugar, Rack, Nivel y semáforo; ficha de cada ítem con kardex (historial de movimientos), entradas y ajustes por conteo.
+- **Ubicación** en 3 campos: Lugar (Taller / Bodega) · Rack · Nivel. Al importar, la *Zona* del Excel se separa así: la primera palabra (Taller/Bodega) es el Lugar y el resto el Rack, quitando la palabra «Rack» inicial (`Taller Rack A` → Taller · A; `Bodega Zona B Rack 3` → Bodega · Zona B Rack 3; `Bodega Zona A "Bancos de Prueba"` → Bodega · Zona A "Bancos de Prueba"). *Estante/Ubicación* → Nivel. Una zona que no empieza con Taller/Bodega queda sin Lugar (se avisa).
+- **Carga desde Excel** (plantilla de levantamiento, hoja *Levantamiento*): se lee en el navegador y se muestra una vista previa. Clave = *Código definitivo* (existe → se actualiza; no existe → se crea). Filas sin código definitivo usan el *Código sugerido*, quedan marcadas como provisionales y se importan solo si se marcan. La *Cantidad contada* fija el stock con un movimiento de importación; las celdas vacías no borran datos ya cargados. *Stock mínimo* → umbral Rojo y *Punto de reposición* → umbral Amarillo (solo si vienen).
+- **Semáforo**: stock ≤ umbral Rojo → *Cantidad insuficiente*; ≤ umbral Amarillo → *Atención*; sobre él → *Cantidad suficiente*; sin umbrales → *Sin definir*.
+- **En cada falla**: subsección *Repuestos / insumos y herramientas utilizadas*. Repuestos e insumos se descuentan del stock; herramientas, instrumentos de medición, EPP y equipos solo se mencionan. Quitar una línea o eliminar la falla devuelve el stock. El valor de lo usado (cantidad × valor unitario) se muestra aparte y **no** se suma a *Costos asociados*.
+- **Base de datos**: migración `0012_inventario.sql` (tablas `inventory_items` e `inventory_movements`, trigger de stock, RLS y función `inventario_importar`). Mientras no se aplique, la App funciona igual y la sección avisa que falta la migración.
+
 ## Pendiente
 - Web Push multiusuario (Edge Function) y cola offline de reportes.
 - Seed SQL del inventario para Supabase (la lógica de mapeo está en `src/lib/seed.ts`).
