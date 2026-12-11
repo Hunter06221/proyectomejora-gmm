@@ -35,8 +35,26 @@ export interface CostDoc {
   fecha: string; fecha_llegada?: string | null; failure_id: string | null; work_order_id: string | null; archivo: string | null;
 }
 
+export type InvTipo = 'Herramienta' | 'Suministro/Repuesto' | 'Insumo/Consumible' | 'Instrumento de medición' | 'EPP' | 'Equipo/Máquina de taller';
+export type InvLugar = 'Taller' | 'Bodega' | '';
+/** Ítem del inventario de Mantención. Ubicación: Lugar · Rack · Nivel. `stock` lo mantienen los movimientos (no se edita directo). */
+export interface InventoryItem {
+  id: string; codigo: string; codigo_provisional: boolean; tipo: InvTipo; categoria_general: string; categoria_particular: string;
+  descripcion: string; marca: string; modelo: string; serie_parte: string; unidad: string;
+  lugar: InvLugar; rack: string; nivel: string; area: string; asset_tag: string; estado: string;
+  requiere_calibracion: boolean; fecha_calibracion: string | null; foto: string; proveedor: string; valor_unitario: number | null;
+  observaciones: string; umbral_rojo: number | null; umbral_amarillo: number | null; stock: number; creado: string; actualizado: string;
+}
+export type MovTipo = 'importacion' | 'ajuste' | 'entrada' | 'consumo' | 'uso';
+/** Movimiento del kardex. `cantidad` es la variación del stock (+ entra, − sale; 0 en 'uso' de herramientas). */
+export interface InventoryMovement {
+  id: string; item_id: string; tipo: MovTipo; cantidad: number; failure_id: string | null; valor_unitario: number | null;
+  nota: string; autor: string | null; creado: string;
+}
+
 export interface Tables {
   profiles: Profile; areas: Area; assets: Asset; assignments: Assignment; failures: Failure;
   feedback: Feedback; plans: Plan; work_orders: WorkOrder; cost_docs: CostDoc;
+  inventory_items: InventoryItem; inventory_movements: InventoryMovement;
 }
 export type TableName = keyof Tables;

@@ -11,6 +11,7 @@ import { downtimeHours } from '../lib/kpi';
 import { makeSchedOf, responseHours } from '../lib/schedule';
 import { failureExtraFields } from '../config/failureFields';
 import FailureEdit from '../components/FailureEdit';
+import FailureInventory from '../components/FailureInventory';
 import PhotoAttach from '../components/PhotoAttach';
 import { uploadCommentPhotos } from '../lib/photos';
 import { deleteFailure, deletionImpact } from '../lib/failureAdmin';
@@ -41,7 +42,7 @@ export default function FailureDetail() {
   const isAdmin = me?.rol === 'admin';
   const remove = async () => {
     const i = deletionImpact(f, data);
-    const parts = [i.comentarios && `${i.comentarios} comentario(s) del historial (se borran)`, i.archivos && `${i.archivos} foto(s)/video(s) (se borran)`, i.costos && `${i.costos} documento(s) de costo (se conservan, sin vínculo a esta falla)`, i.ordenes && `${i.ordenes} orden(es) de trabajo (se conservan, sin vínculo)`].filter(Boolean);
+    const parts = [i.comentarios && `${i.comentarios} comentario(s) del historial (se borran)`, i.archivos && `${i.archivos} foto(s)/video(s) (se borran)`, i.costos && `${i.costos} documento(s) de costo (se conservan, sin vínculo a esta falla)`, i.ordenes && `${i.ordenes} orden(es) de trabajo (se conservan, sin vínculo)`, i.repuestos && `${i.repuestos} repuesto(s)/insumo(s) usado(s) (vuelven al inventario)`].filter(Boolean);
     if (!window.confirm(`¿Eliminar definitivamente #${f.numero} · ${assetLabel(asset)}?\n\n${parts.length ? parts.join('\n') : 'No tiene comentarios, archivos ni costos asociados.'}\n\nEsta acción no se puede deshacer.`)) return;
     setDelBusy(true); setDelErr('');
     try { await deleteFailure(f, data); await reload(); nav('/fallas'); }
@@ -155,6 +156,8 @@ export default function FailureDetail() {
           <div className="row"><button className="btn sec" onClick={addCost}>Agregar costo</button></div>
         </div>}
       </div>
+
+      <FailureInventory f={f} canEdit={isMant} />
     </div>
   );
 }

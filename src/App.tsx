@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { AlertTriangle, BarChart3, BellRing, Boxes, CalendarClock, LayoutDashboard, LogOut, Users, Wallet, ClipboardList, Columns3, Smartphone } from 'lucide-react';
+import { AlertTriangle, BarChart3, BellRing, Boxes, CalendarClock, LayoutDashboard, LogOut, Users, Wallet, ClipboardList, Columns3, Smartphone, Package } from 'lucide-react';
 import { useApp } from './lib/app';
 import { isDemo } from './lib/db';
 import { useInbox } from './lib/inbox';
@@ -21,9 +21,11 @@ import UsersPage from './pages/Users';
 import Kanban from './pages/Kanban';
 import { ABRIR_INSTALAR, instalada } from './components/InstallGuide';
 import Labels from './pages/Labels';
+import Inventory from './pages/Inventory';
+import InventoryDetail from './pages/InventoryDetail';
 
 const links = [
-  ['/', 'Dashboard', LayoutDashboard], ['/fallas', 'Fallas', AlertTriangle], ['/tablero', 'Tablero', Columns3], ['/activos', 'Activos', Boxes],
+  ['/', 'Dashboard', LayoutDashboard], ['/fallas', 'Fallas', AlertTriangle], ['/tablero', 'Tablero', Columns3], ['/activos', 'Activos', Boxes], ['/inventario', 'Inventario', Package],
   ['/avisos', 'Avisos', BellRing], ['/ordenes', 'Órdenes', ClipboardList], ['/planes', 'Preventivo', CalendarClock], ['/costos', 'Costos', Wallet],
   ['/reportes', 'Reportes', BarChart3], ['/usuarios', 'Usuarios', Users],
 ] as const;
@@ -41,7 +43,7 @@ export function App() {
   }, [loc.pathname, loading, me]);
   if (loading) return <div className="main muted">Cargando…</div>;
   if (!me) return <Login />;
-  const visible = links.filter(([to]) => (to === '/avisos' ? inbox.enabled : to === '/usuarios' ? can() : to === '/costos' || to === '/reportes' ? can('mantenimiento', 'consulta') : true));
+  const visible = links.filter(([to]) => (to === '/avisos' ? inbox.enabled : to === '/usuarios' ? can() : to === '/costos' || to === '/reportes' || to === '/inventario' ? can('mantenimiento', 'consulta') : true));
   const items = visible.map(([to, label, Icon]) => (
     <NavLink key={to} to={to} end={to === '/'}><Icon size={18} />{label}{to === '/avisos' && inbox.unread > 0 && <span className="nbadge" aria-label={`${inbox.unread} sin leer`}>{inbox.unread > 9 ? '9+' : inbox.unread}</span>}</NavLink>
   ));
@@ -71,6 +73,8 @@ export function App() {
           <Route path="/fallas" element={<Failures />} />
           <Route path="/fallas/nueva" element={<FailureNew />} />
           <Route path="/fallas/:id" element={<FailureDetail />} />
+          <Route path="/inventario" element={<Inventory />} />
+          <Route path="/inventario/:id" element={<InventoryDetail />} />
           <Route path="/ordenes" element={<WorkOrders />} />
           <Route path="/planes" element={<Plans />} />
           <Route path="/costos" element={<Costs />} />
