@@ -1,4 +1,4 @@
-import type { InvLugar, InvTipo, InventoryItem } from './types';
+import type { Area, Asset, FailureStatus, InvLugar, InvTipo, InventoryItem, InventoryMovement, Profile } from './types';
 
 /** Tipos del Excel de levantamiento (hoja «Listas»), con el prefijo de su código PPP-CCC-NNNN. */
 export const INV_TIPOS: InvTipo[] = ['Herramienta', 'Suministro/Repuesto', 'Insumo/Consumible', 'Instrumento de medición', 'EPP', 'Equipo/Máquina de taller'];
@@ -30,9 +30,13 @@ export function parseZona(zona: unknown): { lugar: InvLugar; rack: string; recon
   const lugar = (m[1].toLowerCase() === 'taller' ? 'Taller' : 'Bodega') as InvLugar;
   return { lugar, rack: m[2].replace(/^rack\s+/i, '').trim(), reconocida: true };
 }
-/** Texto de ubicación para mostrar: «Bodega · Zona B Rack 3 · Estante 2». */
+/** Rack para mostrar: un código corto («A», «3», «B2») se muestra como «Rack A», en Taller y en Bodega; un nombre («Zona B Rack 3», «Organizador 2») queda tal cual. */
+export const rackTexto = (rack: string) => (/^[a-z0-9]{1,3}$/i.test(rack.trim()) ? `Rack ${rack.trim().toUpperCase()}` : rack.trim());
+/** Texto de ubicación para mostrar: «Taller · Rack A · Estante 2», «Bodega · Zona B Rack 3». */
 export const ubicacion = (i: Pick<InventoryItem, 'lugar' | 'rack' | 'nivel'>) =>
-  [i.lugar, i.rack && (i.lugar === 'Taller' ? `Rack ${i.rack}` : i.rack), i.nivel].filter(Boolean).join(' · ') || 'Sin ubicación';
+  [i.lugar, i.rack && rackTexto(i.rack), i.nivel].filter(Boolean).join(' · ') || 'Sin ubicación';
+/** Zona en el formato del Excel de levantamiento (inversa de parseZona): Taller · A → «Taller Rack A». */
+export const zonaExcel = (i: Pick<InventoryItem, 'lugar' | 'rack'>) => [i.lugar, i.rack && (/^[a-z0-9]{1,3}$/i.test(i.rack.trim()) ? `Rack ${i.rack.trim()}` : i.rack.trim())].filter(Boolean).join(' ');
 
 export type Semaforo = 'rojo' | 'amarillo' | 'verde' | 'gris';
 export const SEMAFORO: Record<Semaforo, [string, string]> = {
@@ -161,7 +165,13 @@ export interface FilaPlan extends FilaExcel {
  * Una fila con código definitivo que aún no existe, pero cuyo código sugerido coincide con un ítem provisional, actualiza ese ítem (y le asigna el código definitivo).
  * En una actualización, las celdas vacías no borran lo que ya tiene el ítem. Códigos repetidos en el archivo: vale la primera fila.
  */
-export function planificarImportacion(filas: FilaExcel[], existentes: InventoryItem[], newId: () => string): FilaPlan[] {
+export function planificarImportacion(filas: FilaExcel[], existentes: InventoryItem[], newId: () => string,
+  areas: Pick<Area, 'id' | 'nombre'>[] = [], assets: Pick<Asset, 'id' | 'tag' | 'area_id'>[] = []): FilaPlan[] {
+  // Vincula con el área y el activo de GMM según los textos del Excel; si no hay coincidencia, se conserva el vínculo que ya tenía el ítem.
+  const conVinculo = <T extends ItemData & { id: string }>(it: T): T => {
+    const v = vincular(it.area, it.asset_tag, areas, assets);
+    return { ...it, ...(v.area_id ? { area_id: v.area_id } : {}), ...(v.asset_id ? { asset_id: v.asset_id } : {}) };
+  };
   const byCode = new Map(existentes.map((x) => [x.codigo.trim().toUpperCase(), x]));
   const vistos = new Set<string>();
   return filas.map((f): FilaPlan => {
@@ -174,13 +184,85 @@ export function planificarImportacion(filas: FilaExcel[], existentes: InventoryI
       const prov = byCode.get(f.sugerido);
       if (prov?.codigo_provisional) ex = prov;
     }
-    if (!ex) { const id = newId(); return { ...f, accion: 'crear', id, stockActual: 0, delta: f.cantidad ?? 0, item: { ...f.data, id } }; }
+    if (!ex) { const id = newId(); return { ...f, accion: 'crear', id, stockActual: 0, delta: f.cantidad ?? 0, item: conVinculo({ ...f.data, id }) }; }
     const merged = { ...f.data } as ItemData;
     (Object.keys(merged) as (keyof ItemData)[]).forEach((k) => {
       const v = merged[k];
       if (v === '' || v == null) (merged as Record<string, unknown>)[k] = ex![k as keyof InventoryItem];
     });
     merged.codigo = f.codigo; merged.codigo_provisional = f.provisional;
-    return { ...f, accion: 'actualizar', id: ex.id, stockActual: ex.stock, delta: f.cantidad == null ? 0 : f.cantidad - ex.stock, item: { ...merged, id: ex.id } };
+    return { ...f, accion: 'actualizar', id: ex.id, stockActual: ex.stock, delta: f.cantidad == null ? 0 : f.cantidad - ex.stock, item: conVinculo({ ...merged, id: ex.id }) };
   });
+}
+
+/** Área y activo de GMM que corresponden a los textos del Excel: área por nombre y activo por TAG (solo si el TAG es único). */
+export function vincular(area: string, tag: string, areas: Pick<Area, 'id' | 'nombre'>[], assets: Pick<Asset, 'id' | 'tag' | 'area_id'>[]): { area_id: string | null; asset_id: string | null } {
+  const a = norm(area) ? areas.find((x) => norm(x.nombre) === norm(area)) : undefined;
+  const t = tag.trim().toLowerCase(); const c = t ? assets.filter((x) => x.tag.trim().toLowerCase() === t) : [];
+  const asset = c.length === 1 ? c[0] : undefined;
+  return { area_id: a?.id ?? asset?.area_id ?? null, asset_id: asset?.id ?? null };
+}
+
+/** IDs de los movimientos que ya fueron anulados por un movimiento inverso (repuesto quitado de una falla). */
+export const anulados = (movs: Pick<InventoryMovement, 'anula_id'>[]) => new Set(movs.map((m) => m.anula_id).filter((x): x is string => !!x));
+/** Repuestos (consumo) y herramientas (uso) vigentes en una falla: sin los ya quitados. */
+export function lineasDeFalla(movs: InventoryMovement[]) {
+  const fuera = anulados(movs);
+  const vig = movs.filter((m) => !fuera.has(m.id));
+  return { consumos: vig.filter((m) => m.tipo === 'consumo'), usos: vig.filter((m) => m.tipo === 'uso') };
+}
+/** Valor neto de repuestos e insumos consumidos por falla (igual que la vista inventario_valor_fallas). No se suma a los costos de documentos. */
+export function valorPorFalla(movs: InventoryMovement[]): Map<string, { valor: number; sin_valor: boolean }> {
+  const out = new Map<string, { valor: number; sin_valor: boolean }>();
+  movs.forEach((m) => {
+    if (!m.failure_id || !(m.tipo === 'consumo' || m.anula_id)) return;
+    const cur = out.get(m.failure_id) ?? { valor: 0, sin_valor: false };
+    cur.valor += -m.cantidad * (m.valor_unitario ?? 0);
+    if (m.tipo === 'consumo' && m.valor_unitario == null) cur.sin_valor = true;
+    out.set(m.failure_id, cur);
+  });
+  return out;
+}
+
+/** ¿Se pueden agregar o quitar repuestos de la falla? Mantención mientras la falla esté abierta; resuelta o cerrada, solo un administrador. */
+export const repuestosEditables = (estado: FailureStatus, rol: Profile['rol'] | undefined) =>
+  rol === 'admin' || (rol === 'mantenimiento' && estado !== 'resuelto' && estado !== 'cerrado');
+
+/**
+ * Lista del selector de la falla: filtra por texto y ordena primero lo vinculado al equipo de la falla, luego a su área, luego por código.
+ * Devuelve a lo más `max` ítems y el total que coincide.
+ */
+export function opcionesParaFalla(items: InventoryItem[], q: string, assetId: string | null, areaId: string | null, max = 30) {
+  const t = norm(q);
+  const hit = items.filter((i) => !t || norm(`${i.codigo} ${i.descripcion} ${i.marca} ${i.modelo} ${i.categoria_particular} ${i.serie_parte}`).includes(t));
+  const peso = (i: InventoryItem) => (assetId && i.asset_id === assetId ? 0 : areaId && i.area_id === areaId ? 1 : 2);
+  hit.sort((a, b) => peso(a) - peso(b) || a.codigo.localeCompare(b.codigo));
+  return { lista: hit.slice(0, max), total: hit.length, relacionados: hit.filter((i) => peso(i) < 2).length };
+}
+
+/** Encabezados de la hoja «Levantamiento» de la plantilla (fila 4), en el mismo orden. */
+export const HEAD_LEVANTAMIENTO = ['N°', 'Código sugerido', 'Código definitivo', 'Tipo', 'Categoría general', 'Categoría particular', 'Descripción', 'Marca', 'Modelo',
+  'N° serie / N° parte', 'Cantidad contada', 'Unidad', 'Zona', 'Estante/Ubicación', 'Área asignada', 'TAG activo relacionado', 'Estado', 'Requiere calibración',
+  'Fecha última calibración', 'Foto (nombre archivo)', 'Fecha levantamiento', 'Responsable conteo', 'Verificado por', 'Observaciones', 'Stock mínimo',
+  'Punto de reposición', 'Proveedor habitual', 'Valor unitario CLP', 'Valor total CLP'];
+
+/**
+ * Hoja «Levantamiento» con el inventario actual, en el formato de la plantilla (títulos en filas 1-3 y encabezados en la fila 4).
+ * La «Cantidad contada» es el stock actual: sirve para el próximo conteo físico y se puede volver a cargar con «Cargar Excel».
+ */
+export function hojaLevantamiento(items: InventoryItem[], hoy: string, areas: Pick<Area, 'id' | 'nombre'>[] = [], assets: Pick<Asset, 'id' | 'tag'>[] = []): unknown[][] {
+  const areaDe = (i: InventoryItem) => areas.find((a) => a.id === i.area_id)?.nombre ?? i.area;
+  const tagDe = (i: InventoryItem) => assets.find((a) => a.id === i.asset_id)?.tag ?? i.asset_tag;
+  const filas = [...items].sort((a, b) => a.codigo.localeCompare(b.codigo)).map((i, k) => [
+    k + 1, i.codigo, i.codigo_provisional ? '' : i.codigo, i.tipo, i.categoria_general, i.categoria_particular, i.descripcion, i.marca, i.modelo, i.serie_parte,
+    i.stock, i.unidad, zonaExcel(i), i.nivel, areaDe(i), tagDe(i), i.estado, i.requiere_calibracion ? 'Sí' : 'No', i.fecha_calibracion ?? '',
+    /^https?:/.test(i.foto) || i.foto.startsWith('data:') ? `${i.codigo}.jpg` : i.foto, hoy, '', '', i.observaciones, i.umbral_rojo ?? '', i.umbral_amarillo ?? '',
+    i.proveedor, i.valor_unitario ?? '', i.valor_unitario == null ? '' : i.valor_unitario * i.stock,
+  ]);
+  return [
+    ['', '', 'LEVANTAMIENTO FÍSICO DE INVENTARIO  —  Taller de Mantención  ·  GLASSTECH S.A.'],
+    ['', '', `Exportado desde GMM el ${hoy}  ·  «Cantidad contada» = stock actual en la App  ·  Corrija la cantidad tras el conteo y vuelva a cargar el archivo en Repuestos y herramientas`],
+    ['IDENTIFICACIÓN', '', '', 'CLASIFICACIÓN Y DATOS DEL ÍTEM', '', '', '', '', '', '', 'CONTEO Y UBICACIÓN', '', '', '', 'RELACIÓN GMM', '', 'ESTADO Y CALIBRACIÓN', '', '', 'REGISTRO DEL CONTEO', '', '', '', '', 'ETAPA 3 (OPCIONAL)  —  stock, reposición y valor'],
+    HEAD_LEVANTAMIENTO, ...filas,
+  ];
 }

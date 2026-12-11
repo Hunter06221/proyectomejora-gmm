@@ -1,5 +1,5 @@
 import { insert, remove, supabase, uid, update } from './db';
-import { quitarMovimiento } from './inventoryDb';
+import { borrarMovimientosDeFallaDemo } from './inventoryDb';
 import type { Failure, Tables } from './types';
 
 type Data = { [K in keyof Tables]: Tables[K][] };
@@ -11,12 +11,12 @@ export async function logEdit(f: Failure, adminId: string, changed: string[]) {
 }
 
 /** Qué se verá afectado al eliminar la falla (para avisar antes de confirmar). */
-export const deletionImpact = (f: Failure, d: Data) => ({
+export const deletionImpact = (f: Failure, d: Data, repuestos = 0) => ({
   comentarios: d.feedback.filter((x) => x.failure_id === f.id).length,
   costos: d.cost_docs.filter((x) => x.failure_id === f.id).length,
   ordenes: d.work_orders.filter((x) => x.failure_id === f.id).length,
   archivos: f.fotos.length + (f.videos?.length ?? 0),
-  repuestos: (d.inventory_movements ?? []).filter((x) => x.failure_id === f.id && x.tipo === 'consumo').length,
+  repuestos, // repuestos/insumos vigentes en la falla (los movimientos se leen aparte: useMovimientos)
 });
 
 /** Elimina la falla. Costos y órdenes de trabajo se conservan sin vínculo; comentarios y archivos se borran; los repuestos usados vuelven al inventario. */
@@ -30,7 +30,7 @@ export async function deleteFailure(f: Failure, d: Data) {
   }
   d.feedback.filter((x) => x.failure_id === f.id).forEach((x) => void remove('feedback', x.id));
   // Repuestos/insumos usados vuelven al stock (en Supabase lo hace la cascada + trigger de la migración 0012).
-  for (const m of (d.inventory_movements ?? []).filter((x) => x.failure_id === f.id)) await quitarMovimiento(m);
+  await borrarMovimientosDeFallaDemo(f.id);
   for (const c of d.cost_docs.filter((x) => x.failure_id === f.id)) await update('cost_docs', c.id, { failure_id: null });
   for (const w of d.work_orders.filter((x) => x.failure_id === f.id)) await update('work_orders', w.id, { failure_id: null });
   await remove('failures', f.id);

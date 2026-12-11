@@ -44,12 +44,16 @@ export interface InventoryItem {
   lugar: InvLugar; rack: string; nivel: string; area: string; asset_tag: string; estado: string;
   requiere_calibracion: boolean; fecha_calibracion: string | null; foto: string; proveedor: string; valor_unitario: number | null;
   observaciones: string; umbral_rojo: number | null; umbral_amarillo: number | null; stock: number; creado: string; actualizado: string;
+  /** Vínculo con un área y un activo de GMM (migración 0014). Los textos `area` y `asset_tag` del Excel se conservan. */
+  area_id?: string | null; asset_id?: string | null;
 }
 export type MovTipo = 'importacion' | 'ajuste' | 'entrada' | 'consumo' | 'uso';
 /** Movimiento del kardex. `cantidad` es la variación del stock (+ entra, − sale; 0 en 'uso' de herramientas). */
 export interface InventoryMovement {
   id: string; item_id: string; tipo: MovTipo; cantidad: number; failure_id: string | null; valor_unitario: number | null;
   nota: string; autor: string | null; creado: string;
+  /** Movimiento inverso: anula a otro (p. ej. un repuesto quitado de una falla). Tipo 'ajuste' con la cantidad contraria (migración 0014). */
+  anula_id?: string | null;
 }
 
 export interface Tables {
