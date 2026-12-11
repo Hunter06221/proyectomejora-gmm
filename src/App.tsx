@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { AlertTriangle, BarChart3, BellRing, Boxes, CalendarClock, LayoutDashboard, LogOut, Users, Wallet, ClipboardList, Columns3, Smartphone, Package } from 'lucide-react';
+import { AlertTriangle, BarChart3, BellRing, Boxes, CalendarClock, LayoutDashboard, LogOut, Users, Wallet, ClipboardList, Columns3, Smartphone, Package, TrendingUp } from 'lucide-react';
 import { useApp } from './lib/app';
 import { isDemo } from './lib/db';
 import { useInbox } from './lib/inbox';
@@ -23,9 +23,12 @@ import { ABRIR_INSTALAR, instalada } from './components/InstallGuide';
 import Labels from './pages/Labels';
 import Inventory from './pages/Inventory';
 import InventoryDetail from './pages/InventoryDetail';
+import Capex from './pages/Capex';
+import CapexDetail from './pages/CapexDetail';
 
 const links = [
   ['/', 'Dashboard', LayoutDashboard], ['/fallas', 'Fallas', AlertTriangle], ['/tablero', 'Tablero', Columns3], ['/activos', 'Activos', Boxes], ['/inventario', 'Repuestos y herramientas', Package],
+  ['/capex', 'Proyecciones CAPEX', TrendingUp],
   ['/avisos', 'Avisos', BellRing], ['/ordenes', 'Órdenes', ClipboardList], ['/planes', 'Preventivo', CalendarClock], ['/costos', 'Costos', Wallet],
   ['/reportes', 'Reportes', BarChart3], ['/usuarios', 'Usuarios', Users],
 ] as const;
@@ -75,6 +78,8 @@ export function App() {
           <Route path="/fallas/:id" element={<FailureDetail />} />
           <Route path="/inventario" element={<Inventory />} />
           <Route path="/inventario/:id" element={<InventoryDetail />} />
+          <Route path="/capex" element={<Capex />} />
+          <Route path="/capex/:id" element={<CapexDetail />} />
           <Route path="/ordenes" element={<WorkOrders />} />
           <Route path="/planes" element={<Plans />} />
           <Route path="/costos" element={<Costs />} />
