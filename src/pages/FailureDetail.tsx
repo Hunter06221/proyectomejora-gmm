@@ -12,6 +12,8 @@ import { makeSchedOf, responseHours } from '../lib/schedule';
 import { failureExtraFields } from '../config/failureFields';
 import FailureEdit from '../components/FailureEdit';
 import FailureInventory from '../components/FailureInventory';
+import { movimientos } from '../lib/inventoryDb';
+import { lineasDeFalla, repuestosEditables } from '../lib/inventory';
 import PhotoAttach from '../components/PhotoAttach';
 import { uploadCommentPhotos } from '../lib/photos';
 import { deleteFailure, deletionImpact } from '../lib/failureAdmin';
@@ -41,7 +43,8 @@ export default function FailureDetail() {
   const isMant = can('mantenimiento');
   const isAdmin = me?.rol === 'admin';
   const remove = async () => {
-    const i = deletionImpact(f, data);
+    const rep = lineasDeFalla(await movimientos({ failure_id: f.id }).catch(() => [])).consumos.length;
+    const i = deletionImpact(f, data, rep);
     const parts = [i.comentarios && `${i.comentarios} comentario(s) del historial (se borran)`, i.archivos && `${i.archivos} foto(s)/video(s) (se borran)`, i.costos && `${i.costos} documento(s) de costo (se conservan, sin vínculo a esta falla)`, i.ordenes && `${i.ordenes} orden(es) de trabajo (se conservan, sin vínculo)`, i.repuestos && `${i.repuestos} repuesto(s)/insumo(s) usado(s) (vuelven al inventario)`].filter(Boolean);
     if (!window.confirm(`¿Eliminar definitivamente #${f.numero} · ${assetLabel(asset)}?\n\n${parts.length ? parts.join('\n') : 'No tiene comentarios, archivos ni costos asociados.'}\n\nEsta acción no se puede deshacer.`)) return;
     setDelBusy(true); setDelErr('');
@@ -157,7 +160,7 @@ export default function FailureDetail() {
         </div>}
       </div>
 
-      <FailureInventory f={f} canEdit={isMant} />
+      <FailureInventory f={f} canEdit={repuestosEditables(f.estado, me?.rol)} cerrada={isMant && !repuestosEditables(f.estado, me?.rol)} />
     </div>
   );
 }
