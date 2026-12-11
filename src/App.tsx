@@ -25,7 +25,7 @@ import Inventory from './pages/Inventory';
 import InventoryDetail from './pages/InventoryDetail';
 
 const links = [
-  ['/', 'Dashboard', LayoutDashboard], ['/fallas', 'Fallas', AlertTriangle], ['/tablero', 'Tablero', Columns3], ['/activos', 'Activos', Boxes], ['/inventario', 'Inventario', Package],
+  ['/', 'Dashboard', LayoutDashboard], ['/fallas', 'Fallas', AlertTriangle], ['/tablero', 'Tablero', Columns3], ['/activos', 'Activos', Boxes], ['/inventario', 'Repuestos y herramientas', Package],
   ['/avisos', 'Avisos', BellRing], ['/ordenes', 'Órdenes', ClipboardList], ['/planes', 'Preventivo', CalendarClock], ['/costos', 'Costos', Wallet],
   ['/reportes', 'Reportes', BarChart3], ['/usuarios', 'Usuarios', Users],
 ] as const;
