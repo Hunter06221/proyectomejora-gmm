@@ -36,13 +36,26 @@ export const OPTIONAL_TABLES: TableName[] = ['inventory_items', 'inventory_movem
 /** true si la base de datos todavía no tiene las tablas del inventario (falta aplicar la migración 0012). */
 export let inventoryMissing = false;
 
+/** ¿El error dice que la tabla no existe? (solo eso cuenta como «falta la migración»; un corte de red no). */
+export const esTablaFaltante = (e: { code?: string; message?: string } | null) =>
+  !!e && (e.code === 'PGRST205' || e.code === '42P01' || /could not find the table|does not exist/i.test(e.message ?? ''));
+/** Supabase entrega como máximo 1.000 filas por consulta: se lee por páginas para no perder filas en silencio. */
+const PAGE = 1000;
+
 export async function list<T extends TableName>(t: T): Promise<Tables[T][]> {
   if (supabase) {
-    const { data, error } = await supabase.from(t).select('*');
-    if (error && OPTIONAL_TABLES.includes(t)) { inventoryMissing = true; return []; }
-    if (error) throw error;
+    const out: Tables[T][] = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase.from(t).select('*').order('id').range(from, from + PAGE - 1);
+      if (error) {
+        if (OPTIONAL_TABLES.includes(t) && esTablaFaltante(error)) { inventoryMissing = true; return []; }
+        throw error; // sin red u otro problema: quien llama conserva los datos que ya tenía
+      }
+      out.push(...(data as Tables[T][]));
+      if (data.length < PAGE) break;
+    }
     if (OPTIONAL_TABLES.includes(t)) inventoryMissing = false;
-    return data as Tables[T][];
+    return out;
   }
   return loadStore()[t] as Tables[T][];
 }
