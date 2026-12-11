@@ -8,7 +8,7 @@ import { Badge } from '../lib/ui';
 
 /** Carga del Excel de levantamiento (.xlsx): se lee en el navegador, se muestra una vista previa y se confirma. Clave = Código definitivo. */
 export default function InventoryImport({ onClose }: { onClose: () => void }) {
-  const { data, me, reload } = useApp();
+  const { data, me, reloadTables } = useApp();
   const input = useRef<HTMLInputElement>(null);
   const [plan, setPlan] = useState<FilaPlan[] | null>(null); const [incl, setIncl] = useState<Set<number>>(new Set());
   const [file, setFile] = useState(''); const [err, setErr] = useState(''); const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
@@ -23,7 +23,7 @@ export default function InventoryImport({ onClose }: { onClose: () => void }) {
       const aoa = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: true, defval: '' });
       const r = leerLevantamiento(aoa);
       if (r.error) { setErr(r.error); return; }
-      const p = planificarImportacion(r.filas, data.inventory_items, uid);
+      const p = planificarImportacion(r.filas, data.inventory_items, uid, data.areas, data.assets);
       setPlan(p);
       // Por defecto se importan las filas con código definitivo; las provisionales las elige el usuario.
       setIncl(new Set(p.filter((x) => x.accion !== 'error' && !x.provisional).map((x) => x.fila)));
@@ -38,7 +38,7 @@ export default function InventoryImport({ onClose }: { onClose: () => void }) {
     setBusy(true); setErr('');
     try {
       const r = await importarFilas(elegidas, me!.id);
-      await reload(); setPlan(null); setMsg(`Importación lista: ${r.creados} ítem(s) creado(s) y ${r.actualizados} actualizado(s).`);
+      await reloadTables(['inventory_items']); setPlan(null); setMsg(`Importación lista: ${r.creados} ítem(s) creado(s) y ${r.actualizados} actualizado(s).`);
     } catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo importar.'); }
     finally { setBusy(false); }
   };

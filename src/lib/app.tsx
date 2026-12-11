@@ -5,10 +5,13 @@ import type { Profile, Tables, TableName } from './types';
 
 type Data = { [K in TableName]: Tables[K][] };
 const empty: Data = { profiles: [], areas: [], assets: [], assignments: [], failures: [], feedback: [], plans: [], work_orders: [], cost_docs: [], inventory_items: [], inventory_movements: [] };
-const NAMES = Object.keys(empty) as TableName[];
+/** Tablas que se cargan completas. Los movimientos del inventario (kardex) crecen sin límite: se leen al abrir un ítem o una falla (useMovimientos). */
+const NAMES = (Object.keys(empty) as TableName[]).filter((n) => n !== 'inventory_movements');
 
 interface Ctx {
   data: Data; me: Profile | null; loading: boolean; reload: () => Promise<void>;
+  /** Recarga solo las tablas indicadas (más liviano que reload() en el teléfono). */
+  reloadTables: (names: TableName[]) => Promise<void>;
   signIn: (idOrEmail: string, password?: string) => Promise<string | null>; resetPassword: (email: string) => Promise<string | null>; signOut: () => Promise<void>;
   can: (...roles: Profile['rol'][]) => boolean;
 }
@@ -112,6 +115,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   };
   const can = (...roles: Profile['rol'][]) => !!me && (me.rol === 'admin' || roles.includes(me.rol));
 
-  return <C.Provider value={{ data, me, loading, reload, signIn, resetPassword, signOut, can }}>{children}</C.Provider>;
+  return <C.Provider value={{ data, me, loading, reload, reloadTables, signIn, resetPassword, signOut, can }}>{children}</C.Provider>;
 }
 export { uid };

@@ -184,3 +184,20 @@ a.card.kpi{display:block;text-decoration:none}a.card.kpi:hover{border-color:var(
 .aviso-time{font-size:12px}
 .avisos-on{color:var(--success);font-size:12px}
 .avisos-off{color:var(--danger);font-size:12px;font-weight:600}
+
+/* Repuestos y herramientas: KPI del semáforo como filtro, y selector táctil de ítems en la falla. */
+button.card.kpi.kpi-btn{text-align:left;cursor:pointer;font:inherit;color:inherit;width:100%}
+button.card.kpi.kpi-btn:hover{border-color:var(--celeste)}
+button.card.kpi.kpi-btn.on{outline:2px solid var(--border-focus);outline-offset:-2px}
+.picker{list-style:none;margin:0;padding:0;max-height:340px;overflow-y:auto;border:1px solid var(--border-1);border-radius:var(--radius-md);-webkit-overflow-scrolling:touch}
+.picker li+li{border-top:1px solid var(--border-1)}
+.picker button{display:grid;grid-template-columns:1fr auto;gap:2px 12px;width:100%;text-align:left;padding:10px 12px;min-height:48px;background:none;border:0;font:inherit;color:inherit;cursor:pointer}
+.picker button:hover{background:var(--surface-alt)}
+.picker button.sel{background:var(--sky-100);box-shadow:inset 4px 0 0 var(--celeste)}
+.picker .pk-main{grid-column:1}.picker .pk-sub{grid-column:1;font-size:12px}
+.picker .pk-side{grid-column:2;grid-row:1 / span 2;align-self:center;text-align:right;white-space:nowrap}
+.inv-foto{max-width:220px;max-height:220px;border-radius:var(--radius-md);border:1px solid var(--border-1);object-fit:cover}
+@media(max-width:820px){
+  .inv-filtros input,.inv-filtros select{max-width:100%!important;flex:1 1 140px}
+  .picker{max-height:50vh}
+}
