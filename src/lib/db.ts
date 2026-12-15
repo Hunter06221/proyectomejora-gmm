@@ -15,7 +15,7 @@ const LS = 'gmm-demo-v1';
 type Store = { [K in TableName]: Tables[K][] };
 
 /** Tablas nuevas que un almacenamiento demo antiguo puede no tener todavía. */
-const NEW_TABLES = { inventory_items: [], inventory_movements: [] };
+const NEW_TABLES = { inventory_items: [], inventory_movements: [], capex_projects: [], capex_tasks: [], capex_resources: [], capex_docs: [], capex_photos: [], capex_notes: [] };
 
 function loadStore(): Store {
   try {
@@ -32,9 +32,15 @@ function saveStore(st: Store) {
 }
 
 /** Tablas del inventario (migración 0012): si aún no existen en Supabase, la App sigue funcionando sin ellas. */
-export const OPTIONAL_TABLES: TableName[] = ['inventory_items', 'inventory_movements'];
+export const INVENTORY_TABLES: TableName[] = ['inventory_items', 'inventory_movements'];
+/** Tablas de Proyecciones CAPEX (migración 0015): igual, opcionales. */
+export const CAPEX_TABLES: TableName[] = ['capex_projects', 'capex_tasks', 'capex_resources', 'capex_docs', 'capex_photos', 'capex_notes'];
+export const OPTIONAL_TABLES: TableName[] = [...INVENTORY_TABLES, ...CAPEX_TABLES];
 /** true si la base de datos todavía no tiene las tablas del inventario (falta aplicar la migración 0012). */
 export let inventoryMissing = false;
+/** true si la base de datos todavía no tiene las tablas de CAPEX (falta aplicar la migración 0015). */
+export let capexMissing = false;
+const marcarFaltante = (t: TableName, falta: boolean) => { if (CAPEX_TABLES.includes(t)) capexMissing = falta; else if (INVENTORY_TABLES.includes(t)) inventoryMissing = falta; };
 
 /** ¿El error dice que la tabla no existe? (solo eso cuenta como «falta la migración»; un corte de red no). */
 export const esTablaFaltante = (e: { code?: string; message?: string } | null) =>
@@ -48,13 +54,13 @@ export async function list<T extends TableName>(t: T): Promise<Tables[T][]> {
     for (let from = 0; ; from += PAGE) {
       const { data, error } = await supabase.from(t).select('*').order('id').range(from, from + PAGE - 1);
       if (error) {
-        if (OPTIONAL_TABLES.includes(t) && esTablaFaltante(error)) { inventoryMissing = true; return []; }
+        if (OPTIONAL_TABLES.includes(t) && esTablaFaltante(error)) { marcarFaltante(t, true); return []; }
         throw error; // sin red u otro problema: quien llama conserva los datos que ya tenía
       }
       out.push(...(data as Tables[T][]));
       if (data.length < PAGE) break;
     }
-    if (OPTIONAL_TABLES.includes(t)) inventoryMissing = false;
+    if (OPTIONAL_TABLES.includes(t)) marcarFaltante(t, false);
     return out;
   }
   return loadStore()[t] as Tables[T][];

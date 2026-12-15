@@ -201,3 +201,16 @@ button.card.kpi.kpi-btn.on{outline:2px solid var(--border-focus);outline-offset:
   .inv-filtros input,.inv-filtros select{max-width:100%!important;flex:1 1 140px}
   .picker{max-height:50vh}
 }
+
+/* Proyecciones CAPEX: galería antes / durante / después y bitácora de intervención. */
+.capex-etapas{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-3)}
+.capex-etapa{background:var(--surface-alt);border:1px solid var(--border-1);border-radius:var(--radius-md);padding:var(--space-3);display:flex;flex-direction:column;gap:8px}
+.capex-etapa figure{margin:0;display:flex;flex-direction:column;gap:4px}
+.capex-etapa img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:var(--radius-md);border:1px solid var(--border-1);background:#fff}
+.capex-etapa figcaption{font-size:12px;display:flex;flex-direction:column;gap:2px}
+.capex-etapa figcaption .btn{align-self:flex-start}
+.capex-notas{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.capex-nota{border-left:4px solid var(--celeste);background:var(--surface-alt);border-radius:var(--radius-md);padding:8px 12px;display:flex;flex-direction:column;gap:4px}
+@media(max-width:820px){.capex-etapas{grid-template-columns:1fr}}
+@media print{.qr-print-one .qrlabel{border-color:#999}}
+@media print{body.print-one .main>*:not(.qr-print-one){display:none!important}body.print-one .qr-print-one{border:0;box-shadow:none}}

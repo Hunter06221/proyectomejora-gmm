@@ -12,6 +12,8 @@ export interface Asset {
   id: string; parent_id: string | null; area_id: string | null; tag: string; tipo: string;
   marca: string; modelo: string; serie: string; anio_fab: number | null;
   estado: AssetStatus; criticidad: string; diagnostico: string; es_componente: boolean;
+  /** Reemplazo de activos desde CAPEX (migración 0015): enlace entre el equipo antiguo y el nuevo, y alerta de Tag/QR pendiente del nuevo. */
+  replaced_by_asset_id?: string | null; replaces_asset_id?: string | null; qr_pendiente?: boolean;
 }
 export interface Assignment { id: string; profile_id: string; asset_id: string | null; area_id: string | null }
 export interface Failure {
@@ -54,11 +56,46 @@ export interface InventoryMovement {
   nota: string; autor: string | null; creado: string;
   /** Movimiento inverso: anula a otro (p. ej. un repuesto quitado de una falla). Tipo 'ajuste' con la cantidad contraria (migración 0014). */
   anula_id?: string | null;
+  /** Consumo, uso o devolución de un proyecto CAPEX (migración 0015). */
+  capex_project_id?: string | null;
 }
+
+export type CapexTipo = 'overhaul' | 'reemplazo' | 'mejora' | 'activo_nuevo' | 'infraestructura';
+export type CapexEstado = 'propuesto' | 'aprobado' | 'en_ejecucion' | 'completado' | 'postergado' | 'cancelado';
+export type CapexPrioridad = 'alta' | 'media' | 'baja';
+/** Proyecto CAPEX: inversión de capital planificada por año, separada del OPEX de fallas (migración 0015). */
+export interface CapexProject {
+  id: string; anio: number; titulo: string; tipo: CapexTipo; estado: CapexEstado; prioridad: CapexPrioridad;
+  area_id: string | null; asset_id: string | null; replacement_asset_id: string | null; responsable_id: string | null;
+  justificacion: string; alcance: string; presupuesto_estimado: number; presupuesto_aprobado: number | null;
+  fecha_inicio_plan: string | null; fecha_fin_plan: string | null; fecha_inicio_real: string | null; fecha_fin_real: string | null;
+  creado_por: string | null; creado: string; actualizado: string;
+}
+export type CapexTaskEstado = 'pendiente' | 'en_curso' | 'completada';
+export interface CapexTask {
+  id: string; project_id: string; titulo: string; responsable_id: string | null; fecha_plan: string | null; fecha_real: string | null;
+  estado: CapexTaskEstado; orden: number; nota: string; creado: string;
+}
+export type CapexResEstado = 'planificado' | 'retirado' | 'usado';
+/** Recurso del proyecto: ítem de bodega (se retira con movimiento en el kardex) o compra directa que no pasa por bodega. */
+export interface CapexResource {
+  id: string; project_id: string; origen: 'bodega' | 'compra_directa'; item_id: string | null; descripcion: string; categoria: string; unidad: string;
+  cantidad_planificada: number; cantidad_consumida: number; estado: CapexResEstado; costo_unitario_est: number | null; costo_unitario_real: number | null;
+  proveedor: string; movement_id: string | null; nota: string; creado: string;
+}
+export type CapexDocTipo = 'cotizacion' | 'orden_compra' | 'factura' | 'gasto';
+export interface CapexDoc {
+  id: string; project_id: string; tipo: CapexDocTipo; numero: string; proveedor: string; descripcion: string; monto: number; fecha: string;
+  archivo: string | null; creado_por: string | null; creado: string;
+}
+export type CapexEtapa = 'antes' | 'durante' | 'despues';
+export interface CapexPhoto { id: string; project_id: string; etapa: CapexEtapa; url: string; nota: string; autor_id: string | null; creado: string }
+export interface CapexNote { id: string; project_id: string; contenido: string; autor_id: string | null; creado: string }
 
 export interface Tables {
   profiles: Profile; areas: Area; assets: Asset; assignments: Assignment; failures: Failure;
   feedback: Feedback; plans: Plan; work_orders: WorkOrder; cost_docs: CostDoc;
   inventory_items: InventoryItem; inventory_movements: InventoryMovement;
+  capex_projects: CapexProject; capex_tasks: CapexTask; capex_resources: CapexResource; capex_docs: CapexDoc; capex_photos: CapexPhoto; capex_notes: CapexNote;
 }
 export type TableName = keyof Tables;

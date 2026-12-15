@@ -14,7 +14,7 @@ const MOV: Record<MovTipo, [string, string]> = {
   importacion: ['Importación (Excel)', 'info'], ajuste: ['Ajuste por conteo', ''], entrada: ['Entrada', 'ok'], consumo: ['Consumo en falla', 'warn'], uso: ['Uso en falla (sin descuento)', ''],
 };
 /** Etiqueta del movimiento; un movimiento inverso (anula_id) es un ítem quitado de una falla. */
-const movLabel = (m: InventoryMovement): [string, string] => (m.anula_id ? ['Quitado de falla (devuelto)', 'info'] : m.tipo === 'ajuste' && m.nota === 'Cantidad inicial' ? ['Cantidad inicial', ''] : MOV[m.tipo] ?? [m.tipo, '']);
+const movLabel = (m: InventoryMovement): [string, string] => (m.capex_project_id ? (m.anula_id ? ['Devuelto desde CAPEX', 'info'] : m.tipo === 'consumo' ? ['Consumo en CAPEX', 'warn'] : m.tipo === 'uso' ? ['Uso en CAPEX (sin descuento)', ''] : MOV[m.tipo] ?? [m.tipo, '']) : m.anula_id ? ['Quitado de falla (devuelto)', 'info'] : m.tipo === 'ajuste' && m.nota === 'Cantidad inicial' ? ['Cantidad inicial', ''] : MOV[m.tipo] ?? [m.tipo, '']);
 const num = (n: number) => n.toLocaleString('es-CL', { maximumFractionDigits: 2 });
 
 export default function InventoryDetail() {
@@ -30,6 +30,7 @@ export default function InventoryDetail() {
   const isMant = can('mantenimiento');
   const who = (pid: string | null) => data.profiles.find((p) => p.id === pid)?.nombre ?? '—';
   const falla = (fid: string | null) => data.failures.find((f) => f.id === fid);
+  const capex = (pid?: string | null) => (pid ? data.capex_projects.find((p) => p.id === pid) : undefined);
   const asset = data.assets.find((a) => a.id === it.asset_id) ?? (it.asset_tag ? data.assets.find((a) => a.tag === it.asset_tag) : undefined);
   const area = data.areas.find((a) => a.id === it.area_id);
   // Saldo después de cada movimiento (el kardex se lista del más nuevo al más antiguo).
@@ -61,8 +62,8 @@ export default function InventoryDetail() {
   const exportar = () => void descargarExcel(`gmm-kardex-${it.codigo}.xlsx`, [{
     nombre: 'Kardex', anchos: [18, 28, 10, 10, 10, 36, 22],
     filas: [[`Kardex ${it.codigo} · ${it.descripcion}`], [`Ubicación: ${ubicacion(it)} · Stock actual: ${it.stock} ${it.unidad}`], [],
-      ['Fecha', 'Movimiento', 'Cantidad', 'Saldo', 'Falla', 'Nota', 'Por'],
-      ...movs.map((m, k) => [fmt(m.creado), movLabel(m)[0], m.tipo === 'uso' ? '' : m.cantidad, saldos[k], falla(m.failure_id)?.numero ?? '', m.nota, who(m.autor)])],
+      ['Fecha', 'Movimiento', 'Cantidad', 'Saldo', 'Falla / CAPEX', 'Nota', 'Por'],
+      ...movs.map((m, k) => [fmt(m.creado), movLabel(m)[0], m.tipo === 'uso' ? '' : m.cantidad, saldos[k], falla(m.failure_id)?.numero ?? (capex(m.capex_project_id) ? `CAPEX ${capex(m.capex_project_id)!.anio} · ${capex(m.capex_project_id)!.titulo}` : ''), m.nota, who(m.autor)])],
   }]);
 
   return (
@@ -99,18 +100,18 @@ export default function InventoryDetail() {
         </div>
         {err && <div className="alert red">{err}</div>}
         {ok && <div className="alert ok">{ok}</div>}
-        <div className="row"><button className="btn sec" disabled={busy} onClick={registrar}>{busy ? 'Guardando…' : 'Registrar'}</button><span className="muted">Los consumos se registran desde el detalle de cada falla.</span></div>
+        <div className="row"><button className="btn sec" disabled={busy} onClick={registrar}>{busy ? 'Guardando…' : 'Registrar'}</button><span className="muted">Los consumos se registran desde el detalle de cada falla o proyecto CAPEX.</span></div>
       </div>}
 
       <div className="card" style={{ marginTop: 16 }}>
         <div className="row"><h2>Kardex · historial de movimientos</h2><div className="sp" />{movs.length > 0 && <button className="btn ghost sm" onClick={exportar}><Download size={14} />Exportar kardex</button>}</div>
         {loadErr && <div className="alert red">{loadErr}</div>}
-        <table className="stack labeled"><thead><tr><th>Fecha</th><th>Movimiento</th><th style={{ textAlign: 'right' }}>Cantidad</th><th style={{ textAlign: 'right' }}>Saldo</th><th>Falla</th><th>Nota</th><th>Por</th></tr></thead><tbody>
+        <table className="stack labeled"><thead><tr><th>Fecha</th><th>Movimiento</th><th style={{ textAlign: 'right' }}>Cantidad</th><th style={{ textAlign: 'right' }}>Saldo</th><th>Falla / CAPEX</th><th>Nota</th><th>Por</th></tr></thead><tbody>
           {movs.map((m, k) => { const f = falla(m.failure_id); const [t, c] = movLabel(m); return <tr key={m.id}>
             <td data-label="Fecha">{fmt(m.creado)}</td><td data-label="Movimiento"><Badge t={t} c={c} /></td>
             <td data-label="Cantidad" style={{ textAlign: 'right' }}>{m.tipo === 'uso' || (m.anula_id && m.cantidad === 0) ? '—' : `${m.cantidad > 0 ? '+' : ''}${num(m.cantidad)}`}</td>
             <td data-label="Saldo" style={{ textAlign: 'right' }}>{num(saldos[k])}</td>
-            <td data-label="Falla">{f ? <Link to={`/fallas/${f.id}`}>#{f.numero}</Link> : '—'}</td><td data-label="Nota">{m.nota || '—'}</td><td data-label="Por">{who(m.autor)}</td>
+            <td data-label="Falla / CAPEX">{f ? <Link to={`/fallas/${f.id}`}>#{f.numero}</Link> : capex(m.capex_project_id) ? <Link to={`/capex/${m.capex_project_id}`}>CAPEX {capex(m.capex_project_id)!.anio} · {capex(m.capex_project_id)!.titulo}</Link> : m.capex_project_id ? 'CAPEX' : '—'}</td><td data-label="Nota">{m.nota || '—'}</td><td data-label="Por">{who(m.autor)}</td>
           </tr>; })}
           {loading && <tr><td className="muted" colSpan={7}>Cargando…</td></tr>}
           {!loading && !movs.length && <tr><td className="muted" colSpan={7}>Sin movimientos.</td></tr>}

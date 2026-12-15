@@ -6,6 +6,7 @@ import { useApp } from '../lib/app';
 import { ASSET_STATUS, assetLabel, fmt, SevBadge, FailBadge } from '../lib/ui';
 import type { AssetStatus } from '../lib/types';
 import { semaforo } from '../lib/inventory';
+import { clp, qrPendientes, resumenCapex } from '../lib/capex';
 
 export default function Dashboard() {
   const { data, can } = useApp();
@@ -23,6 +24,11 @@ export default function Dashboard() {
   const sem = (s: 'rojo' | 'amarillo') => data.inventory_items.filter((i) => semaforo(i.stock, i.umbral_rojo, i.umbral_amarillo) === s);
   const rojos = verInv ? sem('rojo').sort((a, b) => a.codigo.localeCompare(b.codigo)) : [];
   const amarillos = verInv ? sem('amarillo') : [];
+  // Proyecciones CAPEX del año en curso y activos nuevos con Tag/QR pendiente.
+  const anio = now.getFullYear();
+  const capexAnio = data.capex_projects.filter((p) => p.anio === anio);
+  const kc = resumenCapex(capexAnio, data.capex_tasks, data.capex_resources, data.capex_docs);
+  const qr = qrPendientes(assets);
 
   return (
     <>
@@ -30,6 +36,7 @@ export default function Dashboard() {
       <div className="top"><h1>Dashboard</h1><div className="row"><PushBell />{can('supervisor', 'mantenimiento') && <Link className="btn accent" to="/fallas/nueva"><Plus size={16} />Reportar falla/hallazgo</Link>}</div></div>
       <div className="grid" style={{ marginBottom: 16 }}>
         {rojos.length > 0 && <div className="alert red">Stock insuficiente en <b>{rojos.length}</b> ítem(s): {rojos.slice(0, 4).map((i) => i.codigo).join(', ')}{rojos.length > 4 && '…'} · <Link to="/inventario?semaforo=rojo">Ver repuestos →</Link></div>}
+        {qr.length > 0 && <div className="alert red">Tag/QR pendiente en <b>{qr.length}</b> activo(s) nuevo(s): {qr.slice(0, 4).map((a, i) => <span key={a.id}>{i > 0 && ', '}<Link to={`/activos/${a.id}#qr`}>{a.tag || 'S/TAG'}</Link></span>)}{qr.length > 4 && '…'} · genera e imprime su etiqueta.</div>}
         {overduePlans.map((p) => <div key={p.id} className="alert">Preventivo vencido: <b>{p.nombre}</b> en {assetLabel(A(p.asset_id))} (vencía {new Date(p.proxima_fecha).toLocaleDateString('es-CL')})</div>)}
       </div>
       <div className="grid g4" style={{ marginBottom: 16 }}>
@@ -40,6 +47,12 @@ export default function Dashboard() {
         <Link to="/inventario" className="card kpi" style={{ color: 'inherit' }}><div className="v">{data.inventory_items.length}</div><div className="l">Repuestos y herramientas</div></Link>
         <Link to="/inventario?semaforo=rojo" className="card kpi" style={{ color: 'inherit' }}><div className="v">{rojos.length}</div><div className="l">Stock en rojo</div></Link>
         <Link to="/inventario?semaforo=amarillo" className="card kpi" style={{ color: 'inherit' }}><div className="v">{amarillos.length}</div><div className="l">Stock en atención</div></Link>
+      </div>}
+      {capexAnio.length > 0 && <div className="grid g4" style={{ marginBottom: 16 }}>
+        <Link to={`/capex?anio=${anio}`} className="card kpi" style={{ color: 'inherit' }}><div className="v">{kc.completados} / {kc.activos}</div><div className="l">CAPEX {anio} completados</div>{kc.avance != null && <div className="bar" style={{ marginTop: 8 }}><i style={{ width: `${kc.avance}%` }} /></div>}</Link>
+        <Link to={`/capex?anio=${anio}`} className="card kpi" style={{ color: 'inherit' }}><div className="v">{clp(kc.proyectado)}</div><div className="l">CAPEX {anio} proyectado</div></Link>
+        <Link to={`/capex?anio=${anio}`} className="card kpi" style={{ color: 'inherit' }}><div className="v">{clp(kc.aprobado)}</div><div className="l">CAPEX {anio} aprobado</div></Link>
+        <Link to={`/capex?anio=${anio}`} className="card kpi" style={{ color: 'inherit' }}><div className="v">{clp(kc.ejecutado)}</div><div className="l">CAPEX {anio} ejecutado</div></Link>
       </div>}
       <div className="grid g2">
         <div className="card"><h2>Fallas abiertas recientes</h2>
