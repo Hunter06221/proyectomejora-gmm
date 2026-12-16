@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MOBILE_FIXED, NAV_GROUPS, barraMovil, esVisible, filtrarMenu, masActivo, resolverActivo } from './navigation';
+import { MOBILE_FIXED, NAV_GROUPS, barraMovil, esVisible, filtrarMenu, masActivo, resolverActivo, rutaPermitida } from './navigation';
 import type { Role } from './types';
 
 const ctx = (rol: Role, inboxEnabled = true) => ({ rol, inboxEnabled });
@@ -20,6 +20,22 @@ describe('definición del menú', () => {
 });
 
 describe('filtrarMenu por rol', () => {
+  const TODO = [
+      ['Inicio', ['Dashboard', 'Avisos']],
+      ['Activos', ['Activos', 'Etiquetas QR']],
+      ['Mantención correctiva', ['Nueva falla', 'Fallas', 'Tablero']],
+      ['Mantención preventiva', ['Planes', 'Órdenes']],
+      ['Recursos', ['Repuestos y herramientas']],
+      ['Gestión y finanzas', ['Costos OPEX', 'Proyecciones CAPEX', 'Reportes']],
+      ['Administración', ['Usuarios']],
+  ];
+  it('Gerencia Operaciones y Jefe de Mantención ven lo mismo que Administrador', () => {
+    expect(etiquetas(filtrarMenu(ctx('gerencia_operaciones')))).toEqual(TODO);
+    expect(etiquetas(filtrarMenu(ctx('jefe_mantencion')))).toEqual(TODO);
+  });
+  it('Planificador ve todo menos Administración', () => {
+    expect(etiquetas(filtrarMenu(ctx('planificador')))).toEqual(TODO.slice(0, -1));
+  });
   it('admin ve todo, con avisos habilitados', () => {
     expect(etiquetas(filtrarMenu(ctx('admin')))).toEqual([
       ['Inicio', ['Dashboard', 'Avisos']],
@@ -31,25 +47,23 @@ describe('filtrarMenu por rol', () => {
       ['Administración', ['Usuarios']],
     ]);
   });
-  it('mantenimiento ve Etiquetas QR pero no Usuarios', () => {
-    const gs = filtrarMenu(ctx('mantenimiento'));
-    expect(gs.flatMap((g) => g.items.map((i) => i.to))).toContain('/etiquetas');
-    expect(gs.find((g) => g.id === 'admin')).toBeUndefined();
+  it('Mantenimiento ve todo menos Costos OPEX y Administración', () => {
+    expect(etiquetas(filtrarMenu(ctx('mantenimiento')))).toEqual([
+      ['Inicio', ['Dashboard', 'Avisos']],
+      ['Activos', ['Activos', 'Etiquetas QR']],
+      ['Mantención correctiva', ['Nueva falla', 'Fallas', 'Tablero']],
+      ['Mantención preventiva', ['Planes', 'Órdenes']],
+      ['Recursos', ['Repuestos y herramientas']],
+      ['Gestión y finanzas', ['Proyecciones CAPEX', 'Reportes']],
+    ]);
   });
-  it('consulta ve inventario, costos y reportes, pero no Etiquetas QR ni Usuarios', () => {
-    const rutas = filtrarMenu(ctx('consulta')).flatMap((g) => g.items.map((i) => i.to));
-    expect(rutas).toEqual(expect.arrayContaining(['/inventario', '/costos', '/reportes']));
-    expect(rutas).not.toContain('/etiquetas');
-    expect(rutas).not.toContain('/usuarios');
-  });
-  it('supervisor no ve Recursos ni Costos/Reportes (como el menú anterior), pero sí CAPEX', () => {
-    const gs = filtrarMenu(ctx('supervisor'));
-    const rutas = gs.flatMap((g) => g.items.map((i) => i.to));
-    expect(gs.find((g) => g.id === 'recursos')).toBeUndefined(); // grupo vacío: no se muestra
-    expect(rutas).not.toContain('/costos');
-    expect(rutas).not.toContain('/reportes');
-    expect(rutas).toContain('/capex');
-    expect(gs.find((g) => g.id === 'gestion')?.items.map((i) => i.to)).toEqual(['/capex']);
+  it('Supervisor área: Dashboard, Avisos, Activos, correctiva y Reportes', () => {
+    expect(etiquetas(filtrarMenu(ctx('supervisor')))).toEqual([
+      ['Inicio', ['Dashboard', 'Avisos']],
+      ['Activos', ['Activos']],
+      ['Mantención correctiva', ['Nueva falla', 'Fallas', 'Tablero']],
+      ['Gestión y finanzas', ['Reportes']],
+    ]);
   });
   it('sin bandeja de avisos se oculta Avisos, pero Inicio sigue con Dashboard', () => {
     const inicio = filtrarMenu(ctx('admin', false)).find((g) => g.id === 'inicio');
@@ -57,8 +71,27 @@ describe('filtrarMenu por rol', () => {
   });
   it('sin sesión no hay secciones restringidas', () => {
     expect(esVisible('admin', { rol: null, inboxEnabled: true })).toBe(false);
-    expect(esVisible('gestion', { rol: null, inboxEnabled: true })).toBe(false);
+    expect(esVisible('gestor', { rol: null, inboxEnabled: true })).toBe(false);
+    expect(esVisible('mantenimiento', { rol: null, inboxEnabled: true })).toBe(false);
   });
+});
+
+describe('rutaPermitida: rutas ocultas tampoco se abren por dirección', () => {
+  it('Supervisor área no abre Planes, Órdenes, Inventario, Costos, CAPEX, Etiquetas ni Usuarios', () => {
+    for (const r of ['/planes', '/ordenes', '/inventario', '/inventario/x', '/costos', '/capex', '/capex/x', '/etiquetas', '/usuarios']) expect(rutaPermitida(r, ctx('supervisor'))).toBe(false);
+    for (const r of ['/', '/activos', '/activos/a-1', '/fallas', '/fallas/nueva', '/fallas/f-1', '/tablero', '/reportes']) expect(rutaPermitida(r, ctx('supervisor'))).toBe(true);
+  });
+  it('Mantenimiento no abre Costos OPEX ni Usuarios', () => {
+    expect(rutaPermitida('/costos', ctx('mantenimiento'))).toBe(false);
+    expect(rutaPermitida('/usuarios', ctx('mantenimiento'))).toBe(false);
+    expect(rutaPermitida('/capex/x', ctx('mantenimiento'))).toBe(true);
+  });
+  it('Planificador abre Costos pero no Usuarios; los administradores abren todo', () => {
+    expect(rutaPermitida('/costos', ctx('planificador'))).toBe(true);
+    expect(rutaPermitida('/usuarios', ctx('planificador'))).toBe(false);
+    for (const r of ['admin', 'gerencia_operaciones', 'jefe_mantencion'] as Role[]) expect(rutaPermitida('/usuarios', ctx(r))).toBe(true);
+  });
+  it('rutas fuera del menú no se bloquean', () => expect(rutaPermitida('/otra', ctx('supervisor'))).toBe(true));
 });
 
 describe('resolverActivo', () => {
@@ -106,7 +139,7 @@ describe('barraMovil', () => {
   });
   it('Más respeta el rol', () => {
     const b = barraMovil(ctx('supervisor'));
-    expect(b.mas.map((g) => g.id)).toEqual(['activos', 'correctiva', 'preventiva', 'gestion']);
+    expect(b.mas.map((g) => g.id)).toEqual(['activos', 'correctiva', 'gestion']);
     expect(b.mas.find((g) => g.id === 'activos')?.items.map((i) => i.to)).toEqual(['/activos']);
   });
   it('"Más" activo solo fuera de los accesos fijos', () => {

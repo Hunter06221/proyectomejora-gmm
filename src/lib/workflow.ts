@@ -2,6 +2,7 @@ import type { Asset, Assignment, Failure, FailureStatus, Profile } from './types
 import { insert, uid, update } from './db';
 import { notifyEvent } from './push';
 import { uploadCommentPhotos } from './photos';
+import { esGestor, esMantencion } from './roles';
 
 /** Columnas del flujo, en orden. */
 export const STATUS_FLOW: FailureStatus[] = ['abierto', 'en_revision', 'gestion_compra', 'resuelto', 'cerrado'];
@@ -17,12 +18,12 @@ const NEXT: Record<FailureStatus, { to: FailureStatus; by: 'mant' | 'owner' | 'b
   cerrado: [],
 };
 
-export const isMantenimiento = (u: Pick<Profile, 'rol'> | null) => !!u && (u.rol === 'admin' || u.rol === 'mantenimiento');
+export const isMantenimiento = (u: Pick<Profile, 'rol'> | null) => !!u && esMantencion(u.rol);
 
-/** Responsable del área: administrador, o supervisor con asignación sobre el activo, un activo padre o su área. */
+/** Responsable del área: administradores y Planificador (gestores), o supervisor con asignación sobre el activo, un activo padre o su área. */
 export function isAreaOwner(u: Pick<Profile, 'id' | 'rol'> | null, assetId: string, assets: Asset[], assignments: Assignment[]): boolean {
   if (!u) return false;
-  if (u.rol === 'admin') return true;
+  if (esGestor(u.rol)) return true;
   if (u.rol !== 'supervisor') return false;
   const mine = assignments.filter((a) => a.profile_id === u.id);
   const byId = new Map(assets.map((a) => [a.id, a]));

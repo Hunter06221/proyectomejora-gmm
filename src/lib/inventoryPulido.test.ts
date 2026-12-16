@@ -86,6 +86,8 @@ describe('repuestosEditables: fallas resueltas o cerradas solo las corrige un ad
     expect(repuestosEditables('cerrado', 'admin')).toBe(true);
     expect(repuestosEditables('abierto', 'supervisor')).toBe(false);
     expect(repuestosEditables('abierto', undefined)).toBe(false);
+    for (const r of ['gerencia_operaciones', 'jefe_mantencion', 'planificador'] as const) expect(repuestosEditables('cerrado', r)).toBe(true);
+    expect(repuestosEditables('cerrado', 'mantenimiento')).toBe(false);
   });
 });
 

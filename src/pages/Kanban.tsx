@@ -7,6 +7,7 @@ import PhotoAttach from '../components/PhotoAttach';
 import { FAIL_STATUS, KindBadge, SevBadge, assetLabel, fmt } from '../lib/ui';
 import { STATUS_FLOW, allowedTransitions, changeStatus, isMantenimiento } from '../lib/workflow';
 import type { Failure, FailureStatus } from '../lib/types';
+import { esMantencion } from '../lib/roles';
 
 /** Tablero Kanban del flujo de fallas y hallazgos. Mover una tarjeta pide un comentario opcional. */
 export default function Kanban() {
@@ -24,7 +25,7 @@ export default function Kanban() {
     .filter((f) => (!kind || (f.tipo ?? 'falla') === kind) && (!area || areaOf(f) === area) && (!mine || f.encargado_id === me?.id || f.reportado_por === me?.id))
     .sort((a, b) => b.creado.localeCompare(a.creado)), [data, kind, area, mine, me]); // eslint-disable-line react-hooks/exhaustive-deps
   const next = (f: Failure) => allowedTransitions(f, me, data.assets, data.assignments);
-  const mantList = data.profiles.filter((p) => p.rol === 'mantenimiento' || p.rol === 'admin');
+  const mantList = data.profiles.filter((p) => esMantencion(p.rol));
 
   const ask = (f: Failure, to: FailureStatus) => { setMove({ f, to }); setComment(''); setSol(f.nota_solucion ?? ''); setShots([]); setEnc(f.encargado_id ?? ''); setErr(''); };
   const confirm = async () => {

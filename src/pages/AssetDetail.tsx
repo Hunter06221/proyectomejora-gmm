@@ -32,7 +32,7 @@ export default function AssetDetail() {
   // Repuestos consumidos en sus fallas (aparte del costo de documentos) y repuestos vinculados a este equipo.
   const rep = fs.reduce((s, f) => s + (valor.get(f.id)?.valor ?? 0), 0);
   const repuestos = data.inventory_items.filter((i) => i.asset_id === a.id).sort((x, y) => x.codigo.localeCompare(y.codigo));
-  const verInv = can('mantenimiento', 'consulta');
+  const verInv = can('mantenimiento');
   const now = new Date(); const from = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
   const setStatus = async (estado: AssetStatus) => { await update('assets', a.id, { estado }); await reload(); };
   // Reemplazos y proyectos CAPEX (migración 0015).

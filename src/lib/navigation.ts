@@ -1,4 +1,7 @@
 import type { Role } from './types';
+import { esAdmin, esGestor, puedeRol } from './roles';
+
+export { puedeRol };
 
 /**
  * Definición del menú agrupado de GMM (de lo general a lo particular).
@@ -8,10 +11,10 @@ import type { Role } from './types';
 
 /** Regla de visibilidad: mismos criterios que el menú plano anterior (y la ruta /etiquetas). */
 export type Visibilidad =
-  | 'todos'          // cualquier usuario con sesión
-  | 'admin'          // solo admin (can() sin roles)
-  | 'gestion'        // admin, mantenimiento o consulta (can('mantenimiento', 'consulta'))
-  | 'mantenimiento'  // admin o mantenimiento (can('mantenimiento'))
+  | 'todos'          // cualquier usuario con sesión (incluye Supervisor área)
+  | 'admin'          // Administración: Administrador, Gerencia Operaciones y Jefe de Mantención
+  | 'gestor'         // administradores y Planificador de Mantención (p. ej. Costos OPEX)
+  | 'mantenimiento'  // equipo de Mantención: gestores + Mantenimiento (can('mantenimiento'))
   | 'avisos';        // solo si la bandeja de avisos está habilitada (inbox.enabled)
 
 export interface NavItem {
@@ -50,16 +53,16 @@ export const NAV_GROUPS: NavGroup[] = [
     { to: '/tablero', label: 'Tablero', icon: 'Columns3', visible: 'todos' },
   ] },
   { id: 'preventiva', label: 'Mantención preventiva', items: [
-    { to: '/planes', label: 'Planes', icon: 'CalendarClock', visible: 'todos' },
-    { to: '/ordenes', label: 'Órdenes', icon: 'ClipboardList', visible: 'todos' },
+    { to: '/planes', label: 'Planes', icon: 'CalendarClock', visible: 'mantenimiento' },
+    { to: '/ordenes', label: 'Órdenes', icon: 'ClipboardList', visible: 'mantenimiento' },
   ] },
   { id: 'recursos', label: 'Recursos', items: [
-    { to: '/inventario', label: 'Repuestos y herramientas', icon: 'Package', visible: 'gestion' },
+    { to: '/inventario', label: 'Repuestos y herramientas', icon: 'Package', visible: 'mantenimiento' },
   ] },
   { id: 'gestion', label: 'Gestión y finanzas', items: [
-    { to: '/costos', label: 'Costos OPEX', icon: 'Wallet', visible: 'gestion' },
-    { to: '/capex', label: 'Proyecciones CAPEX', icon: 'TrendingUp', visible: 'todos' },
-    { to: '/reportes', label: 'Reportes', icon: 'BarChart3', visible: 'gestion' },
+    { to: '/costos', label: 'Costos OPEX', icon: 'Wallet', visible: 'gestor' },
+    { to: '/capex', label: 'Proyecciones CAPEX', icon: 'TrendingUp', visible: 'mantenimiento' },
+    { to: '/reportes', label: 'Reportes', icon: 'BarChart3', visible: 'todos' },
   ] },
   { id: 'admin', label: 'Administración', items: [
     { to: '/usuarios', label: 'Usuarios', icon: 'Users', visible: 'admin' },
@@ -69,16 +72,12 @@ export const NAV_GROUPS: NavGroup[] = [
 /** Accesos fijos de la barra inferior del celular (en este orden); "Más" se agrega al final. */
 export const MOBILE_FIXED: string[] = ['/', '/fallas', '/avisos', '/tablero'];
 
-/** Misma lógica que can() en app.tsx: admin siempre puede; sin roles pedidos, solo admin. */
-export function puedeRol(rol: Role | null | undefined, ...roles: Role[]): boolean {
-  return !!rol && (rol === 'admin' || roles.includes(rol));
-}
 
 export function esVisible(v: Visibilidad, ctx: NavContext): boolean {
   switch (v) {
     case 'avisos': return ctx.inboxEnabled;
-    case 'admin': return puedeRol(ctx.rol);
-    case 'gestion': return puedeRol(ctx.rol, 'mantenimiento', 'consulta');
+    case 'admin': return esAdmin(ctx.rol);
+    case 'gestor': return esGestor(ctx.rol);
     case 'mantenimiento': return puedeRol(ctx.rol, 'mantenimiento');
     default: return true;
   }
@@ -89,6 +88,17 @@ export function filtrarMenu(ctx: NavContext, groups: NavGroup[] = NAV_GROUPS): N
   return groups
     .map((g) => ({ ...g, items: g.items.filter((i) => esVisible(i.visible, ctx)) }))
     .filter((g) => g.items.length > 0);
+}
+
+/**
+ * ¿Puede el rol abrir esta ruta? Usa la misma regla que el menú: si la ruta pertenece a un ítem
+ * oculto para el rol, no se puede abrir escribiendo la dirección. Rutas fuera del menú: permitidas.
+ */
+export function rutaPermitida(pathname: string, ctx: NavContext, groups: NavGroup[] = NAV_GROUPS): boolean {
+  const a = resolverActivo(pathname, groups);
+  if (!a) return true;
+  const item = groups.flatMap((g) => g.items).find((i) => i.to === a.to);
+  return !item || esVisible(item.visible, ctx);
 }
 
 function normalizar(pathname: string): string {

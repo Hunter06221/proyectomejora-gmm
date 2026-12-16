@@ -12,6 +12,7 @@ import {
 import { Badge, assetLabel } from '../lib/ui';
 import CapexProjectForm from '../components/capex/CapexProjectForm';
 import type { CapexProject } from '../lib/types';
+import { esGestor } from '../lib/roles';
 
 const hoyISO = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
@@ -19,7 +20,7 @@ const hoyISO = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6000
 export default function Capex() {
   const { data, me, can } = useApp();
   const nav = useNavigate();
-  const isMant = can('mantenimiento');
+  const isMant = esGestor(me?.rol); // editar CAPEX: administradores y Planificador
   const actual = new Date().getFullYear();
   // Filtros en la dirección (?anio=2027&tipo=overhaul…): así el Dashboard enlaza directo y al volver de una ficha se conservan.
   const [sp, setSp] = useSearchParams();

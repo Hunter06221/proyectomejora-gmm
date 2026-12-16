@@ -19,6 +19,7 @@ import { uploadCommentPhotos } from '../lib/photos';
 import { deleteFailure, deletionImpact } from '../lib/failureAdmin';
 import { allowedTransitions, changeStatus, isAreaOwner } from '../lib/workflow';
 import type { FailureStatus } from '../lib/types';
+import { esGestor, esMantencion } from '../lib/roles';
 
 export default function FailureDetail() {
   const { id } = useParams();
@@ -41,7 +42,7 @@ export default function FailureDetail() {
   const costs = data.cost_docs.filter((c) => c.failure_id === f.id);
   const who = (pid: string) => data.profiles.find((p) => p.id === pid)?.nombre ?? '—';
   const isMant = can('mantenimiento');
-  const isAdmin = me?.rol === 'admin';
+  const isAdmin = esGestor(me?.rol); // administradores y Planificador: borrar, reabrir y corregir
   const remove = async () => {
     const rep = lineasDeFalla(await movimientos({ failure_id: f.id }).catch(() => [])).consumos.length;
     const i = deletionImpact(f, data, rep);
@@ -110,7 +111,7 @@ export default function FailureDetail() {
           <div title="Horas hábiles entre el reporte y el inicio de la solución"><div className="muted">Respuesta de Mantención</div>{f.fecha_inicio_solucion || f.estado === 'abierto' ? hrs(responseHours(f, makeSchedOf(data.assets, data.areas)(f))) : '—'}{!f.fecha_inicio_solucion && f.estado === 'abierto' && ' (en espera)'}</div>
           <label className="f">Encargado asignado
             <select disabled={!isMant} value={f.encargado_id ?? ''} onChange={async (e) => { await update('failures', f.id, { encargado_id: e.target.value || null }); if (e.target.value) notifyEvent({ event: 'case_assigned', failure_id: f.id }); await reload(); }}>
-              <option value="">Sin asignar</option>{data.profiles.filter((p) => p.rol === 'mantenimiento' || p.rol === 'admin').map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+              <option value="">Sin asignar</option>{data.profiles.filter((p) => esMantencion(p.rol)).map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
             </select></label>
         </div>
         <label className="f">Solución aplicada<textarea disabled={!isMant} placeholder={isMant ? 'Qué se hizo para resolverlo (se pide al marcar el caso como Resuelto)' : ''} defaultValue={f.nota_solucion} key={f.nota_solucion} onBlur={async (e) => { if (e.target.value !== f.nota_solucion) { await update('failures', f.id, { nota_solucion: e.target.value.trim() }); await reload(); } }} /></label>

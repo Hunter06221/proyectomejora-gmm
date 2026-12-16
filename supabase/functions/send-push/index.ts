@@ -2,7 +2,7 @@
 // Las claves VAPID se generan la primera vez y se guardan en push_config (solo la service role las lee).
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
-import { noticeAreaAssigned, noticeCaseAssigned, noticeFailureCreated, noticeStatusChanged, type Notice } from './recipients.ts';
+import { noticeAreaAssigned, noticeCaseAssigned, noticeFailureCreated, noticeStatusChanged, type Notice, ADMIN_ROLES, MANT_ROLES } from './recipients.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -52,7 +52,7 @@ Deno.serve(async (req) => {
   }
   // Solo administradores: cuántos dispositivos con avisos activos tiene cada perfil (la tabla no se puede leer desde la App).
   if (action === 'devices') {
-    if (me.rol !== 'admin') return json({ error: 'Solo administradores' }, 403);
+    if (!ADMIN_ROLES.includes(me.rol)) return json({ error: 'Solo administradores' }, 403);
     const { data: rows, error } = await db.from('push_subscriptions').select('profile_id');
     if (error) return json({ error: error.message }, 400);
     const devices: Record<string, number> = {};
@@ -66,7 +66,7 @@ Deno.serve(async (req) => {
     db.from('profiles').select('id, nombre, rol'), db.from('assets').select('id, parent_id, area_id, tag, tipo, marca'), db.from('assignments').select('id, profile_id, asset_id, area_id'),
   ]);
   const c = { profiles: profiles ?? [], assets: assets ?? [], assignments: assignments ?? [], actor: me.id };
-  const mant = me.rol === 'admin' || me.rol === 'mantenimiento';
+  const mant = MANT_ROLES.includes(me.rol);
   const recent = (iso: string) => Date.now() - new Date(iso).getTime() < RECENT_MS;
   const loadFailure = async (id: unknown) => (typeof id === 'string' ? (await db.from('failures').select('id, numero, tipo, asset_id, severidad, detiene_produccion, descripcion, encargado_id, reportado_por, creado').eq('id', id).maybeSingle()).data : null);
 
@@ -90,7 +90,7 @@ Deno.serve(async (req) => {
     }
     case 'area_assigned': {
       const { data: s } = typeof body.assignment_id === 'string' ? await db.from('assignments').select('id, profile_id, asset_id, area_id').eq('id', body.assignment_id).maybeSingle() : { data: null };
-      if (me.rol !== 'admin' || !s) return json({ error: 'Evento no válido' }, 403);
+      if (!ADMIN_ROLES.includes(me.rol) || !s) return json({ error: 'Evento no válido' }, 403);
       const area = s.area_id ? (await db.from('areas').select('nombre').eq('id', s.area_id).maybeSingle()).data?.nombre : undefined;
       notice = noticeAreaAssigned(s, area, c); key = `asg:${s.id}`; break;
     }

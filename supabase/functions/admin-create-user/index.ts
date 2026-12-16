@@ -6,7 +6,8 @@ const cors = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
-const ROLES = ['admin', 'mantenimiento', 'supervisor', 'consulta'];
+const ROLES = ['admin', 'gerencia_operaciones', 'jefe_mantencion', 'planificador', 'mantenimiento', 'supervisor'];
+const ADMIN_ROLES = ['admin', 'gerencia_operaciones', 'jefe_mantencion'];
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -17,7 +18,7 @@ Deno.serve(async (req) => {
   const { data: caller } = await admin.auth.getUser(token);
   if (!caller?.user) return json({ error: 'No autenticado' }, 401);
   const { data: me } = await admin.from('profiles').select('rol').eq('id', caller.user.id).maybeSingle();
-  if (me?.rol !== 'admin') return json({ error: 'Solo administradores' }, 403);
+  if (!ADMIN_ROLES.includes(me?.rol)) return json({ error: 'Solo administradores' }, 403);
 
   const { nombre, email, rol, password } = await req.json().catch(() => ({}));
   if (!nombre || !email || !ROLES.includes(rol) || typeof password !== 'string' || password.length < 8)

@@ -20,7 +20,7 @@ export default function Dashboard() {
   const max = Math.max(1, ...byArea.map((x) => x.n));
   const A = (id: string) => assets.find((a) => a.id === id);
   // Repuestos y herramientas: lo que está en rojo (cantidad insuficiente) o amarillo, para quienes ven esa sección.
-  const verInv = can('mantenimiento', 'consulta');
+  const verInv = can('mantenimiento');
   const sem = (s: 'rojo' | 'amarillo') => data.inventory_items.filter((i) => semaforo(i.stock, i.umbral_rojo, i.umbral_amarillo) === s);
   const rojos = verInv ? sem('rojo').sort((a, b) => a.codigo.localeCompare(b.codigo)) : [];
   const amarillos = verInv ? sem('amarillo') : [];

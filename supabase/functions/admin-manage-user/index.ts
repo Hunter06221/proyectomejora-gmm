@@ -6,7 +6,8 @@ const cors = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
-const ROLES = ['admin', 'mantenimiento', 'supervisor', 'consulta'];
+const ROLES = ['admin', 'gerencia_operaciones', 'jefe_mantencion', 'planificador', 'mantenimiento', 'supervisor'];
+const ADMIN_ROLES = ['admin', 'gerencia_operaciones', 'jefe_mantencion'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 Deno.serve(async (req) => {
@@ -18,7 +19,7 @@ Deno.serve(async (req) => {
   const { data: caller } = await admin.auth.getUser(token);
   if (!caller?.user) return json({ error: 'No autenticado' }, 401);
   const { data: me } = await admin.from('profiles').select('rol').eq('id', caller.user.id).maybeSingle();
-  if (me?.rol !== 'admin') return json({ error: 'Solo administradores' }, 403);
+  if (!ADMIN_ROLES.includes(me?.rol)) return json({ error: 'Solo administradores' }, 403);
 
   const { action, id, nombre, email, rol, password } = await req.json().catch(() => ({}));
   if (!['update', 'delete', 'set-password'].includes(action) || typeof id !== 'string') return json({ error: 'Solicitud inválida' }, 400);
@@ -26,7 +27,7 @@ Deno.serve(async (req) => {
   if (!target) return json({ error: 'Perfil no encontrado' }, 404);
 
   const otherAdmins = async () =>
-    (await admin.from('profiles').select('id', { count: 'exact', head: true }).eq('rol', 'admin').neq('id', id)).count ?? 0;
+    (await admin.from('profiles').select('id', { count: 'exact', head: true }).in('rol', ADMIN_ROLES).neq('id', id)).count ?? 0;
   const noAuthUser = (e: { status?: number; code?: string } | null) => !!e && (e.status === 404 || e.code === 'user_not_found');
 
   if (action === 'set-password') {
@@ -39,7 +40,7 @@ Deno.serve(async (req) => {
 
   if (action === 'delete') {
     if (id === caller.user.id) return json({ error: 'No puedes eliminar tu propio perfil.' }, 400);
-    if (target.rol === 'admin' && (await otherAdmins()) === 0) return json({ error: 'Debe quedar al menos un administrador.' }, 400);
+    if (ADMIN_ROLES.includes(target.rol) && (await otherAdmins()) === 0) return json({ error: 'Debe quedar al menos un administrador.' }, 400);
     const reports = (await admin.from('failures').select('id', { count: 'exact', head: true }).eq('reportado_por', id)).count ?? 0;
     const comments = (await admin.from('feedback').select('id', { count: 'exact', head: true }).eq('autor', id)).count ?? 0;
     if (reports + comments > 0)
@@ -55,7 +56,7 @@ Deno.serve(async (req) => {
   const nuevoNombre = String(nombre ?? '').trim();
   const nuevoEmail = String(email ?? '').trim();
   if (!nuevoNombre || !EMAIL.test(nuevoEmail) || !ROLES.includes(rol)) return json({ error: 'Datos inválidos (nombre, correo y rol).' }, 400);
-  if (target.rol === 'admin' && rol !== 'admin' && (await otherAdmins()) === 0) return json({ error: 'Debe quedar al menos un administrador.' }, 400);
+  if (ADMIN_ROLES.includes(target.rol) && !ADMIN_ROLES.includes(rol) && (await otherAdmins()) === 0) return json({ error: 'Debe quedar al menos un administrador.' }, 400);
 
   if (nuevoEmail.toLowerCase() !== target.email.toLowerCase()) {
     const { count } = await admin.from('profiles').select('id', { count: 'exact', head: true }).ilike('email', nuevoEmail).neq('id', id);

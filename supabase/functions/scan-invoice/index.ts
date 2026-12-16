@@ -44,7 +44,7 @@ Deno.serve(async (req) => {
   const { data: caller } = await admin.auth.getUser(token);
   if (!caller?.user) return json({ error: 'No autenticado' }, 401);
   const { data: me } = await admin.from('profiles').select('rol').eq('id', caller.user.id).maybeSingle();
-  if (!me || !['admin', 'mantenimiento'].includes(me.rol)) return json({ error: 'Solo Mantenimiento o administradores' }, 403);
+  if (!me || !['admin', 'gerencia_operaciones', 'jefe_mantencion', 'planificador', 'mantenimiento'].includes(me.rol)) return json({ error: 'Solo Mantenimiento o administradores' }, 403);
 
   const apiKey = Deno.env.get('ANTHROPIC_API_KEY');
   if (!apiKey) return json({ error: 'El escaneo no está configurado: falta el secreto ANTHROPIC_API_KEY en Supabase.' }, 503);

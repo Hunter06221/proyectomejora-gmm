@@ -9,6 +9,7 @@ import { Badge, assetLabel, fmt, fmtDate } from '../lib/ui';
 import InventoryItemForm, { esFotoReal } from '../components/InventoryItemForm';
 import { SemaforoBadge } from './Inventory';
 import type { InventoryMovement, MovTipo } from '../lib/types';
+import { esGestor } from '../lib/roles';
 
 const MOV: Record<MovTipo, [string, string]> = {
   importacion: ['Importación (Excel)', 'info'], ajuste: ['Ajuste por conteo', ''], entrada: ['Entrada', 'ok'], consumo: ['Consumo en falla', 'warn'], uso: ['Uso en falla (sin descuento)', ''],
@@ -69,7 +70,7 @@ export default function InventoryDetail() {
   return (
     <>
       <Top low><div><Link to="/inventario">← Repuestos y herramientas</Link><h1>{it.codigo} · {it.descripcion}</h1></div><div className="row"><Badge t={it.tipo} c="info" /><SemaforoBadge i={it} />{it.codigo_provisional && <Badge t="Código provisional" c="warn" />}</div></Top>
-      {isMant && <div className="row" style={{ marginBottom: 12 }}><button className="btn sec sm" onClick={() => setEditing(!editing)}>{editing ? 'Cerrar edición' : 'Editar'}</button>{me?.rol === 'admin' && <button className="btn danger sm" disabled={busy} onClick={borrar}>Eliminar</button>}</div>}
+      {isMant && <div className="row" style={{ marginBottom: 12 }}><button className="btn sec sm" onClick={() => setEditing(!editing)}>{editing ? 'Cerrar edición' : 'Editar'}</button>{esGestor(me?.rol) && <button className="btn danger sm" disabled={busy} onClick={borrar}>Eliminar</button>}</div>}
       {editing && <InventoryItemForm key={it.actualizado} item={it} onDone={() => setEditing(false)} />}
       <div className="grid g4" style={{ marginBottom: 16 }}>
         <div className="card kpi"><div className="v">{num(it.stock)} <small style={{ fontSize: 16 }}>{it.unidad}</small></div><div className="l">Stock actual</div></div>
