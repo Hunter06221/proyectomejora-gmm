@@ -1,4 +1,5 @@
 import type { Area, Asset, FailureStatus, InvLugar, InvTipo, InventoryItem, InventoryMovement, Profile } from './types';
+import { esGestor } from './roles';
 
 /** Tipos del Excel de levantamiento (hoja «Listas»), con el prefijo de su código PPP-CCC-NNNN. */
 export const INV_TIPOS: InvTipo[] = ['Herramienta', 'Suministro/Repuesto', 'Insumo/Consumible', 'Instrumento de medición', 'EPP', 'Equipo/Máquina de taller'];
@@ -224,9 +225,9 @@ export function valorPorFalla(movs: InventoryMovement[]): Map<string, { valor: n
   return out;
 }
 
-/** ¿Se pueden agregar o quitar repuestos de la falla? Mantención mientras la falla esté abierta; resuelta o cerrada, solo un administrador. */
+/** ¿Se pueden agregar o quitar repuestos de la falla? Mantención mientras la falla esté abierta; resuelta o cerrada, solo administradores o Planificador. */
 export const repuestosEditables = (estado: FailureStatus, rol: Profile['rol'] | undefined) =>
-  rol === 'admin' || (rol === 'mantenimiento' && estado !== 'resuelto' && estado !== 'cerrado');
+  esGestor(rol) || (rol === 'mantenimiento' && estado !== 'resuelto' && estado !== 'cerrado');
 
 /**
  * Lista del selector de la falla: filtra por texto y ordena primero lo vinculado al equipo de la falla, luego a su área, luego por código.

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useApp } from '../lib/app';
 import { isDemo } from '../lib/db';
 import { ABRIR_INSTALAR } from '../components/InstallGuide';
+import { rolLabel } from '../lib/roles';
 
 export default function Login() {
   const { signIn, resetPassword, data } = useApp();
@@ -27,7 +28,7 @@ export default function Login() {
           <div className="form">
             <div className="alert">Modo demo: datos locales en este dispositivo. Elige un perfil.</div>
             {data.profiles.map((p) => (
-              <button key={p.id} className="btn sec" onClick={() => signIn(p.id)}>{p.nombre} · {p.rol}</button>
+              <button key={p.id} className="btn sec" onClick={() => signIn(p.id)}>{p.nombre} · {rolLabel(p.rol)}</button>
             ))}
           </div>
         ) : (

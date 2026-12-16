@@ -1,4 +1,4 @@
-export type Role = 'admin' | 'mantenimiento' | 'supervisor' | 'consulta';
+export type Role = 'admin' | 'gerencia_operaciones' | 'jefe_mantencion' | 'planificador' | 'mantenimiento' | 'supervisor';
 export type AssetStatus = 'operativo' | 'fuera_servicio' | 'en_mantencion' | 'standby' | 'desincorporado';
 export type Severity = 'urgente' | 'informativo';
 export type FailureStatus = 'abierto' | 'en_revision' | 'gestion_compra' | 'resuelto' | 'cerrado';

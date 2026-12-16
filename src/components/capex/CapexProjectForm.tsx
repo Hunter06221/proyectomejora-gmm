@@ -3,6 +3,7 @@ import { useApp } from '../../lib/app';
 import { insert, update } from '../../lib/db';
 import { CAPEX_ESTADO, CAPEX_PRIORIDAD, CAPEX_TIPO, ESTADOS, PRIORIDADES, TIPOS, aniosDisponibles } from '../../lib/capex';
 import type { CapexEstado, CapexPrioridad, CapexProject, CapexTipo } from '../../lib/types';
+import { esMantencion } from '../../lib/roles';
 
 const n = (v: string) => (v.trim() === '' ? null : Number(v.replace(/\./g, '').replace(',', '.')));
 
@@ -15,7 +16,7 @@ export default function CapexProjectForm({ p, onDone }: { p: CapexProject; onDon
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const set = <K extends keyof CapexProject>(k: K, v: CapexProject[K]) => setE((x) => ({ ...x, [k]: v }));
   const activos = data.assets.filter((a) => !e.area_id || a.area_id === e.area_id).sort((a, b) => a.tag.localeCompare(b.tag));
-  const gestionables = data.profiles.filter((x) => x.rol === 'admin' || x.rol === 'mantenimiento');
+  const gestionables = data.profiles.filter((x) => esMantencion(x.rol));
 
   const save = async () => {
     setErr('');

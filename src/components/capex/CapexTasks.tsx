@@ -5,6 +5,7 @@ import { insert, remove, uid, update } from '../../lib/db';
 import { TAREA_ESTADO, avanceTareas } from '../../lib/capex';
 import { Badge, fmtDate } from '../../lib/ui';
 import type { CapexProject, CapexTask, CapexTaskEstado } from '../../lib/types';
+import { esMantencion } from '../../lib/roles';
 
 const ESTADOS = Object.keys(TAREA_ESTADO) as CapexTaskEstado[];
 const hoy = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -17,7 +18,7 @@ export default function CapexTasks({ p, edit }: { p: CapexProject; edit: boolean
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const av = avanceTareas(ts);
   const who = (id: string | null) => data.profiles.find((x) => x.id === id)?.nombre ?? '—';
-  const gestionables = data.profiles.filter((x) => x.rol === 'admin' || x.rol === 'mantenimiento');
+  const gestionables = data.profiles.filter((x) => esMantencion(x.rol));
   const run = async (fn: () => Promise<unknown>) => {
     setErr(''); setBusy(true);
     try { await fn(); await reloadTables(['capex_tasks']); } catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo guardar.'); } finally { setBusy(false); }

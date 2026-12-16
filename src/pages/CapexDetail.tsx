@@ -13,18 +13,19 @@ import CapexResources from '../components/capex/CapexResources';
 import CapexDocs from '../components/capex/CapexDocs';
 import { CapexNotes, CapexPhotos } from '../components/capex/CapexEvidence';
 import CapexReplacement from '../components/capex/CapexReplacement';
+import { esGestor } from '../lib/roles';
 
 /** Ficha de un proyecto CAPEX: cabecera, respaldo histórico del activo, presupuesto y documentos, tareas, recursos, fotos, bitácora y reemplazo. */
 export default function CapexDetail() {
   const { id } = useParams();
-  const { data, can, reloadTables } = useApp();
+  const { data, can, me, reloadTables } = useApp();
   const nav = useNavigate();
   const valor = useValorFallas();
   const [editing, setEditing] = useState(false);
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const p = data.capex_projects.find((x) => x.id === id);
   if (!p) return <div className="muted">{capexMissing ? 'Falta aplicar la migración 0015 (Proyecciones CAPEX) en Supabase.' : 'Proyecto no encontrado.'} <Link to="/capex">Volver</Link></div>;
-  const edit = can('mantenimiento');
+  const edit = esGestor(me?.rol); // Mantenimiento ve CAPEX solo en lectura
   const asset = data.assets.find((a) => a.id === p.asset_id);
   const area = data.areas.find((a) => a.id === (p.area_id ?? asset?.area_id));
   const who = (pid: string | null) => data.profiles.find((x) => x.id === pid)?.nombre ?? '—';
@@ -35,7 +36,7 @@ export default function CapexDetail() {
   const uso = usoPresupuesto(p, ejecutado);
   const av = p.estado === 'completado' ? 100 : avanceTareas(data.capex_tasks.filter((t) => t.project_id === p.id));
   const hist = asset ? respaldoActivo(asset.id, data.failures, data.cost_docs, valor) : null;
-  const verInv = can('mantenimiento', 'consulta');
+  const verInv = can('mantenimiento');
 
   const borrar = async () => {
     if (!window.confirm(`¿Eliminar definitivamente el proyecto «${p.titulo}» con sus tareas, recursos, documentos, fotos y notas?\n\nEsta acción no se puede deshacer.`)) return;

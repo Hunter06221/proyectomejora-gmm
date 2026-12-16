@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { areaOwners, noticeAreaAssigned, noticeCaseAssigned, noticeFailureCreated, noticeStatusChanged, type PAsset, type PAssignment, type PFailure, type PProfile } from '../../supabase/functions/send-push/recipients.ts';
+import { areaOwners, noticeTeam, noticeAreaAssigned, noticeCaseAssigned, noticeFailureCreated, noticeStatusChanged, type PAsset, type PAssignment, type PFailure, type PProfile } from '../../supabase/functions/send-push/recipients.ts';
 
 const profiles: PProfile[] = [
   { id: 'm1', rol: 'mantenimiento' }, { id: 'm2', rol: 'mantenimiento' }, { id: 'adm', rol: 'admin' },
@@ -20,6 +20,11 @@ describe('destinatarios de avisos', () => {
     expect(noticeFailureCreated(f(), ctx('s1')).recipients.sort()).toEqual(['adm', 'm1', 'm2', 's2']);
     expect(noticeFailureCreated(f(), ctx('m1')).recipients.sort()).toEqual(['adm', 'm2', 's1', 's2']);
     expect(noticeFailureCreated(f(), ctx('adm')).recipients.sort()).toEqual(['m1', 'm2', 's1', 's2']); // el admin que reporta no se avisa a sí mismo
+  });
+  it('aviso de falla nueva: Gerencia, Jefe de Mantención, Planificador y Mantenimiento; supervisores solo si son responsables', () => {
+    const ps: PProfile[] = [...profiles, { id: 'ger', rol: 'gerencia_operaciones' }, { id: 'jef', rol: 'jefe_mantencion' }, { id: 'pla', rol: 'planificador' }];
+    expect(noticeTeam(ps).sort()).toEqual(['adm', 'ger', 'jef', 'm1', 'm2', 'pla']);
+    expect(noticeFailureCreated(f({ asset_id: 'otra' }), { profiles: ps, assets, assignments, actor: 'x' }).recipients.sort()).toEqual(['adm', 'ger', 'jef', 'm1', 'm2', 'pla', 's3']);
   });
   it('hallazgo y urgencia cambian el título', () => {
     expect(noticeFailureCreated(f({ tipo: 'hallazgo' }), ctx('x')).title).toBe('Nuevo hallazgo #7');

@@ -33,7 +33,7 @@ export default function Plans() {
           <label className="f">Nombre<input value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} /></label>
           <label className="f">Cada (días)<input type="number" value={f.frecuencia_dias} onChange={(e) => setF({ ...f, frecuencia_dias: e.target.value })} /></label>
           <label className="f">Próxima fecha<input type="date" value={f.proxima_fecha} onChange={(e) => setF({ ...f, proxima_fecha: e.target.value })} /></label>
-          <label className="f">Responsable<select value={f.responsable} onChange={(e) => setF({ ...f, responsable: e.target.value })}><option value="">—</option>{data.profiles.filter((p) => p.rol !== 'consulta').map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select></label>
+          <label className="f">Responsable<select value={f.responsable} onChange={(e) => setF({ ...f, responsable: e.target.value })}><option value="">—</option>{data.profiles.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select></label>
         </div>
         <label className="f">Tareas (una por línea)<textarea value={f.tareas} onChange={(e) => setF({ ...f, tareas: e.target.value })} /></label>
         <div><button className="btn" onClick={add}>Crear plan</button></div>
