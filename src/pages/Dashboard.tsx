@@ -3,7 +3,8 @@ import PushBell from '../components/PushBell';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { useApp } from '../lib/app';
-import { ASSET_STATUS, assetLabel, fmt, SevBadge, FailBadge } from '../lib/ui';
+import { ASSET_STATUS, assetLabel, fmt, fmtDate, SevBadge, FailBadge } from '../lib/ui';
+import { calcularSemaforo, hoyLocalIso } from '../lib/preventive';
 import type { AssetStatus } from '../lib/types';
 import { semaforo } from '../lib/inventory';
 import { clp, qrPendientes, resumenCapex } from '../lib/capex';
@@ -13,7 +14,8 @@ export default function Dashboard() {
   const { assets, failures, plans } = data;
   const now = new Date();
   const open = failures.filter((f) => f.estado !== 'cerrado' && f.estado !== 'resuelto');
-  const overduePlans = plans.filter((p) => new Date(p.proxima_fecha) < now);
+  const hoyIso = hoyLocalIso(now);
+  const overduePlans = plans.filter((p) => calcularSemaforo(p, hoyIso).estado === 'rojo');
   const ORDER: AssetStatus[] = ['operativo', 'en_mantencion', 'fuera_servicio', 'standby', 'desincorporado'];
   const count = (st: AssetStatus) => assets.filter((a) => a.estado === st).length;
   const byArea = data.areas.map((a) => ({ a, n: open.filter((f) => assets.find((x) => x.id === f.asset_id)?.area_id === a.id).length })).sort((x, y) => y.n - x.n);
@@ -37,7 +39,7 @@ export default function Dashboard() {
       <div className="grid" style={{ marginBottom: 16 }}>
         {rojos.length > 0 && <div className="alert red">Stock insuficiente en <b>{rojos.length}</b> ítem(s): {rojos.slice(0, 4).map((i) => i.codigo).join(', ')}{rojos.length > 4 && '…'} · <Link to="/inventario?semaforo=rojo">Ver repuestos →</Link></div>}
         {qr.length > 0 && <div className="alert red">Tag/QR pendiente en <b>{qr.length}</b> activo(s) nuevo(s): {qr.slice(0, 4).map((a, i) => <span key={a.id}>{i > 0 && ', '}<Link to={`/activos/${a.id}#qr`}>{a.tag || 'S/TAG'}</Link></span>)}{qr.length > 4 && '…'} · genera e imprime su etiqueta.</div>}
-        {overduePlans.map((p) => <div key={p.id} className="alert">Preventivo vencido: <b>{p.nombre}</b> en {assetLabel(A(p.asset_id))} (vencía {new Date(p.proxima_fecha).toLocaleDateString('es-CL')})</div>)}
+        {overduePlans.map((p) => <div key={p.id} className="alert red">Preventivo vencido: <Link to={`/planes?plan=${p.id}`}><b>{p.nombre}</b></Link> en {assetLabel(A(p.asset_id))} (vencía {fmtDate(p.proxima_fecha)})</div>)}
       </div>
       <div className="grid g4" style={{ marginBottom: 16 }}>
         <Link to="/activos" className="card kpi" style={{ color: 'inherit' }}><div className="v">{assets.length}</div><div className="l">Activos en total</div></Link>

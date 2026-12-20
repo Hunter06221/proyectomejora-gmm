@@ -1,10 +1,22 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { isDemo, supabase } from './db';
 
 /** Aviso guardado en la bandeja de la App (tabla notifications; lo crea la función send-push). */
 export interface Notice { id: string; title: string; body: string; url: string; created: string; read_at: string | null }
 
 export const unreadCount = (items: Notice[]) => items.filter((n) => !n.read_at).length;
+
+/** Ejecuta en Supabase la generación idempotente de avisos quincenales de preventivo. */
+export async function syncPreventiveAlerts(): Promise<number> {
+  if (isDemo || !supabase) return 0;
+  try {
+    const { data, error } = await supabase.rpc('sync_preventive_notifications');
+    if (error) return 0;
+    return typeof data === 'number' ? data : 0;
+  } catch {
+    return 0;
+  }
+}
 
 /** «hace 5 min», «hace 3 h», «ayer» o la fecha. `now` se puede inyectar para probar. */
 export function timeAgo(iso: string, now = Date.now()): string {
@@ -26,6 +38,7 @@ export function timeAgo(iso: string, now = Date.now()): string {
 export function useInbox(profileId: string | undefined) {
   const [items, setItems] = useState<Notice[]>([]);
   const enabled = !isDemo && !!profileId;
+  const lastPreventiveSync = useRef(0);
 
   const refresh = useCallback(async () => {
     if (!enabled) return;
@@ -37,7 +50,15 @@ export function useInbox(profileId: string | undefined) {
 
   useEffect(() => {
     if (!enabled) { setItems([]); return; }
-    void refresh();
+    const syncAndRefresh = async () => {
+      const now = Date.now();
+      if (now - lastPreventiveSync.current >= 10 * 60_000) {
+        lastPreventiveSync.current = now;
+        await syncPreventiveAlerts();
+      }
+      await refresh();
+    };
+    void syncAndRefresh();
     const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 60_000);
     const onVisible = () => { if (document.visibilityState === 'visible') void refresh(); };
     const onSw = (e: MessageEvent) => { if (e.data?.type === 'gmm-push') void refresh(); }; // el service worker avisa que llegó un push

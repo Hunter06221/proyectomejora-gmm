@@ -5,6 +5,7 @@ export type FailureStatus = 'abierto' | 'en_revision' | 'gestion_compra' | 'resu
 export type FailureKind = 'falla' | 'hallazgo';
 export type WOType = 'correctivo' | 'preventivo';
 export type WOStatus = 'pendiente' | 'en_curso' | 'completada';
+export type PlanFrequency = 'semanal' | 'mensual' | 'trimestral' | 'semestral' | 'anual' | 'imprevistos';
 
 export interface Profile { id: string; nombre: string; email: string; rol: Role }
 export interface Area { id: string; nombre: string }
@@ -25,12 +26,20 @@ export interface Failure {
 }
 export interface Feedback { id: string; failure_id: string; autor: string; comentario: string; estado: FailureStatus | null; fotos?: string[]; creado: string }
 export interface Plan {
-  id: string; asset_id: string; nombre: string; tareas: string[]; frecuencia_dias: number;
-  proxima_fecha: string; responsable: string | null;
+  id: string; codigo?: string | null; asset_id: string; nombre: string; tareas: string[];
+  frecuencia: PlanFrequency; frecuencia_dias: number;
+  proxima_fecha: string | null; responsable: string | null; observaciones?: string;
 }
 export interface WorkOrder {
   id: string; failure_id: string | null; plan_id: string | null; asset_id: string; tipo: WOType;
   asignado_a: string | null; estado: WOStatus; descripcion: string; creado: string; inicio: string | null; fin: string | null;
+  completado_por?: string | null; resultado?: string;
+}
+/** Intervención preventiva no planificada (imprevisto) asociada a un activo (migración 0018). */
+export interface PreventiveIntervention {
+  id: string; asset_id: string; plan_id: string | null; tipo: 'imprevisto';
+  actividad: string; descripcion: string; responsable: string | null;
+  realizado_en: string; creado_por: string | null; creado: string;
 }
 export interface CostDoc {
   id: string; tipo: 'compra' | 'gasto' | 'factura'; numero: string; proveedor: string; monto: number;
@@ -94,7 +103,7 @@ export interface CapexNote { id: string; project_id: string; contenido: string; 
 
 export interface Tables {
   profiles: Profile; areas: Area; assets: Asset; assignments: Assignment; failures: Failure;
-  feedback: Feedback; plans: Plan; work_orders: WorkOrder; cost_docs: CostDoc;
+  feedback: Feedback; plans: Plan; work_orders: WorkOrder; preventive_interventions: PreventiveIntervention; cost_docs: CostDoc;
   inventory_items: InventoryItem; inventory_movements: InventoryMovement;
   capex_projects: CapexProject; capex_tasks: CapexTask; capex_resources: CapexResource; capex_docs: CapexDoc; capex_photos: CapexPhoto; capex_notes: CapexNote;
 }
