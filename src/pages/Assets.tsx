@@ -1,16 +1,23 @@
 import { Top } from '../components/Brand';
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, QrCode } from 'lucide-react';
+import { Download, Plus, QrCode, Upload } from 'lucide-react';
 import { useApp } from '../lib/app';
 import { insert, uid, update } from '../lib/db';
 import { AssetBadge, Badge } from '../lib/ui';
 import type { Asset, AssetStatus } from '../lib/types';
+import { esGestor } from '../lib/roles';
+import { descargarActivosExcel } from '../lib/assetsExcel';
+import AssetsImport from '../components/AssetsImport';
 
 const blank = (): Asset => ({ id: uid(), parent_id: null, area_id: null, tag: '', tipo: '', marca: '', modelo: '', serie: '', anio_fab: null, estado: 'operativo', criticidad: '', diagnostico: '', es_componente: false });
 
 export default function Assets() {
-  const { data, can, reload } = useApp();
+  const { data, me, can, reload } = useApp();
+  // Crear, editar, importar y exportar activos: solo Administrador, Gerencia Operaciones, Jefe de Mantención y Planificador de Mantención.
+  const gestor = esGestor(me?.rol);
+  const [importar, setImportar] = useState(false); const [expErr, setExpErr] = useState('');
+  const exportar = async () => { setExpErr(''); try { await descargarActivosExcel(data.assets, data.areas, window.location.origin); } catch (e) { setExpErr(e instanceof Error ? e.message : 'No se pudo exportar.'); } };
   const [q, setQ] = useState(''); const [area, setArea] = useState(''); const [sp] = useSearchParams(); const [st, setSt] = useState(sp.get('estado') ?? '');
   const [edit, setEdit] = useState<Asset | null>(null);
   const [view, setView] = useState<'arbol' | 'tabla'>('arbol');
@@ -39,7 +46,7 @@ export default function Assets() {
   };
 
   const save = async () => {
-    if (!edit) return;
+    if (!edit || !gestor) return;
     const exists = data.assets.some((a) => a.id === edit.id);
     if (exists) await update('assets', edit.id, edit); else await insert('assets', edit);
     setEdit(null); await reload();
@@ -53,7 +60,9 @@ export default function Assets() {
         <div className="row">
           <button className="btn sec" onClick={() => setView(view === 'arbol' ? 'tabla' : 'arbol')}>{view === 'arbol' ? 'Ver tabla' : 'Ver árbol'}</button>
           {can('mantenimiento') && <Link className="btn sec" to="/etiquetas"><QrCode size={16} />Etiquetas QR</Link>}
-          {can('mantenimiento') && <button className="btn accent" onClick={() => setEdit(blank())}><Plus size={16} />Nuevo activo / componente</button>}
+          {gestor && <button className="btn sec" onClick={() => void exportar()}><Download size={16} />Exportar Excel</button>}
+          {gestor && <button className="btn sec" onClick={() => setImportar(!importar)}><Upload size={16} />Importar Excel</button>}
+          {gestor && <button className="btn accent" onClick={() => setEdit(blank())}><Plus size={16} />Nuevo activo / componente</button>}
         </div>
       </Top>
       <div className="card row" style={{ marginBottom: 16 }}>
@@ -63,7 +72,10 @@ export default function Assets() {
         <span className="muted">{data.assets.filter(match).length} de {data.assets.length}</span>
       </div>
 
-      {edit && (
+      {expErr && <div className="alert red" style={{ marginBottom: 16 }}>{expErr}</div>}
+      {importar && gestor && <AssetsImport onClose={() => setImportar(false)} />}
+
+      {edit && gestor && (
         <div className="card form" style={{ marginBottom: 16 }}>
           <h2>{data.assets.some((a) => a.id === edit.id) ? 'Editar activo' : 'Nuevo activo'}</h2>
           <div className="grid g4">
@@ -93,7 +105,7 @@ export default function Assets() {
           <table className="stack"><thead><tr><th>TAG</th><th>Equipo</th><th>Área</th><th>Estado</th><th>Crit.</th><th /></tr></thead><tbody>
             {data.assets.filter(match).map((a) => (
               <tr key={a.id}><td><Link to={`/activos/${a.id}`}><b>{a.tag || 'S/TAG'}</b></Link></td><td>{a.tipo} {a.marca} {a.modelo}</td><td>{areaName(a.area_id)}</td><td><AssetBadge s={a.estado} /></td><td>{a.criticidad}</td>
-                <td>{can('mantenimiento') && <button className="btn ghost sm" onClick={() => setEdit(a)}>Editar</button>}</td></tr>
+                <td>{gestor && <button className="btn ghost sm" onClick={() => setEdit(a)}>Editar</button>}</td></tr>
             ))}
           </tbody></table>
         )}
