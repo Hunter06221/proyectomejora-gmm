@@ -12,10 +12,12 @@ import type { AssetStatus } from '../lib/types';
 import { useValorFallas } from '../lib/inventoryDb';
 import { semaforo, SEMAFORO, ubicacion } from '../lib/inventory';
 import { CAPEX_ESTADO, CAPEX_TIPO, clp } from '../lib/capex';
+import { esGestor } from '../lib/roles';
 
 export default function AssetDetail() {
   const { id } = useParams();
-  const { data, can, reload, reloadTables } = useApp();
+  const { data, me, can, reload, reloadTables } = useApp();
+  const gestor = esGestor(me?.rol); // cambiar el estado del activo es modificar el activo
   const valor = useValorFallas();
   const loc = useLocation();
   const [qrErr, setQrErr] = useState('');
@@ -34,7 +36,7 @@ export default function AssetDetail() {
   const repuestos = data.inventory_items.filter((i) => i.asset_id === a.id).sort((x, y) => x.codigo.localeCompare(y.codigo));
   const verInv = can('mantenimiento');
   const now = new Date(); const from = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
-  const setStatus = async (estado: AssetStatus) => { await update('assets', a.id, { estado }); await reload(); };
+  const setStatus = async (estado: AssetStatus) => { if (!gestor) return; await update('assets', a.id, { estado }); await reload(); };
   // Reemplazos y proyectos CAPEX (migración 0015).
   const reemplaza = data.assets.find((x) => x.id === a.replaces_asset_id);
   const reemplazadoPor = data.assets.find((x) => x.id === a.replaced_by_asset_id);
@@ -49,7 +51,7 @@ export default function AssetDetail() {
   return (
     <>
       <Top low><div><Link to="/activos">← Activos</Link><h1>{a.tag || 'S/TAG'} · {a.tipo}</h1></div>
-        {can('mantenimiento') && <select style={{ maxWidth: 200 }} value={a.estado} onChange={(e) => setStatus(e.target.value as AssetStatus)}><option value="operativo">Operativo</option><option value="fuera_servicio">Fuera de servicio</option><option value="en_mantencion">En mantención</option><option value="standby">Standby</option><option value="desincorporado">Desincorporado</option></select>}
+        {gestor && <select style={{ maxWidth: 200 }} value={a.estado} onChange={(e) => setStatus(e.target.value as AssetStatus)}><option value="operativo">Operativo</option><option value="fuera_servicio">Fuera de servicio</option><option value="en_mantencion">En mantención</option><option value="standby">Standby</option><option value="desincorporado">Desincorporado</option></select>}
       </Top>
       {a.qr_pendiente && <div className="alert red" style={{ marginBottom: 16 }}><div className="row"><QrCode size={16} /><b>Tag/QR pendiente para este activo nuevo</b>{reemplaza && <span>(reemplaza a <Link to={`/activos/${reemplaza.id}`}>{reemplaza.tag || 'S/TAG'}</Link>)</span>}<div className="sp" />
         {can('mantenimiento') && <><a className="btn sec sm" href="#qr" onClick={(e) => { e.preventDefault(); document.getElementById('qr')?.scrollIntoView({ behavior: 'smooth' }); }}>Ver etiqueta</a><button className="btn sec sm" onClick={imprimir}><Printer size={14} />Imprimir QR</button><button className="btn sm" onClick={() => void etiquetado()}>Marcar como etiquetado</button></>}</div>
