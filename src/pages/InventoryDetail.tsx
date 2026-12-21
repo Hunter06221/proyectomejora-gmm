@@ -107,12 +107,12 @@ export default function InventoryDetail() {
       <div className="card" style={{ marginTop: 16 }}>
         <div className="row"><h2>Kardex · historial de movimientos</h2><div className="sp" />{movs.length > 0 && <button className="btn ghost sm" onClick={exportar}><Download size={14} />Exportar kardex</button>}</div>
         {loadErr && <div className="alert red">{loadErr}</div>}
-        <table className="stack labeled"><thead><tr><th>Fecha</th><th>Movimiento</th><th style={{ textAlign: 'right' }}>Cantidad</th><th style={{ textAlign: 'right' }}>Saldo</th><th>Falla / CAPEX</th><th>Nota</th><th>Por</th></tr></thead><tbody>
+        <table className="stack labeled"><thead><tr><th>Fecha</th><th>Movimiento</th><th style={{ textAlign: 'right' }}>Cantidad</th><th style={{ textAlign: 'right' }}>Saldo</th><th>Falla / OT / CAPEX</th><th>Nota</th><th>Por</th></tr></thead><tbody>
           {movs.map((m, k) => { const f = falla(m.failure_id); const [t, c] = movLabel(m); return <tr key={m.id}>
             <td data-label="Fecha">{fmt(m.creado)}</td><td data-label="Movimiento"><Badge t={t} c={c} /></td>
             <td data-label="Cantidad" style={{ textAlign: 'right' }}>{m.tipo === 'uso' || (m.anula_id && m.cantidad === 0) ? '—' : `${m.cantidad > 0 ? '+' : ''}${num(m.cantidad)}`}</td>
             <td data-label="Saldo" style={{ textAlign: 'right' }}>{num(saldos[k])}</td>
-            <td data-label="Falla / CAPEX">{f ? <Link to={`/fallas/${f.id}`}>#{f.numero}</Link> : capex(m.capex_project_id) ? <Link to={`/capex/${m.capex_project_id}`}>CAPEX {capex(m.capex_project_id)!.anio} · {capex(m.capex_project_id)!.titulo}</Link> : m.capex_project_id ? 'CAPEX' : '—'}</td><td data-label="Nota">{m.nota || '—'}</td><td data-label="Por">{who(m.autor)}</td>
+            <td data-label="Falla / OT / CAPEX">{f ? <Link to={`/fallas/${f.id}`}>#{f.numero}</Link> : m.work_order_id ? <Link to={`/ordenes/${m.work_order_id}`}>OT</Link> : capex(m.capex_project_id) ? <Link to={`/capex/${m.capex_project_id}`}>CAPEX {capex(m.capex_project_id)!.anio} · {capex(m.capex_project_id)!.titulo}</Link> : m.capex_project_id ? 'CAPEX' : '—'}</td><td data-label="Nota">{m.nota || '—'}</td><td data-label="Por">{who(m.autor)}</td>
           </tr>; })}
           {loading && <tr><td className="muted" colSpan={7}>Cargando…</td></tr>}
           {!loading && !movs.length && <tr><td className="muted" colSpan={7}>Sin movimientos.</td></tr>}

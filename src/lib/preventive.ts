@@ -1,5 +1,5 @@
-import { rolLabel } from './roles';
-import type { Plan, PlanFrequency, PreventiveIntervention, Profile, WorkOrder } from './types';
+import { esGestor, esMantencion, rolLabel } from './roles';
+import type { CostDoc, Failure, Plan, PlanFrequency, PreventiveIntervention, Profile, Role, WOStatus, WorkOrder } from './types';
 
 export const FRECUENCIAS: PlanFrequency[] = ['semanal', 'mensual', 'trimestral', 'semestral', 'anual', 'imprevistos'];
 
@@ -119,17 +119,18 @@ export function diffDiasIso(desdeIso: string, hastaIso: string): number {
   return Math.round((t2 - t1) / 86_400_000);
 }
 
-export type SemaforoEstado = 'verde' | 'amarillo' | 'rojo' | 'sin_semaforo';
+export type SemaforoEstado = 'verde' | 'amarillo' | 'rojo' | 'espera' | 'sin_semaforo';
 
 export interface SemaforoInfo {
   estado: SemaforoEstado;
   etiqueta: string;
-  badge: 'ok' | 'warn' | 'bad' | '';
+  badge: 'ok' | 'warn' | 'bad' | 'info' | '';
   dias: number | null;
 }
 
 /**
  * Semáforo preventivo:
+ * - Si la OT abierta del plan está 'en_espera': azul ('espera'), no se marca vencido en rojo.
  * - Imprevistos o sin próxima fecha: sin semáforo.
  * - Verde: falta más de 15 días.
  * - Amarillo: desde 15 días antes hasta el día de la fecha (0..15).
@@ -138,7 +139,12 @@ export interface SemaforoInfo {
 export function calcularSemaforo(
   plan: Pick<Plan, 'proxima_fecha'> & Partial<Pick<Plan, 'frecuencia' | 'frecuencia_dias'>>,
   hoyIso: string,
+  otAbierta?: Pick<WorkOrder, 'estado'> | null,
 ): SemaforoInfo {
+  if (otAbierta?.estado === 'en_espera') {
+    const dias = plan.proxima_fecha ? diffDiasIso(hoyIso, plan.proxima_fecha) : null;
+    return { estado: 'espera', etiqueta: 'En espera', badge: 'info', dias };
+  }
   const freq = inferirFrecuencia(plan);
   if (freq === 'imprevistos' || !plan.proxima_fecha) {
     return { estado: 'sin_semaforo', etiqueta: 'Sin semáforo', badge: '', dias: null };
@@ -164,7 +170,9 @@ export interface AvisoPreventivoPendiente {
 export function avisosPreventivosPendientes(
   plan: Pick<Plan, 'id' | 'proxima_fecha'> & Partial<Pick<Plan, 'frecuencia' | 'frecuencia_dias'>>,
   hoyIso: string,
+  otAbierta?: Pick<WorkOrder, 'estado'> | null,
 ): AvisoPreventivoPendiente[] {
+  if (otAbierta?.estado === 'en_espera') return [];
   const freq = inferirFrecuencia(plan);
   if (freq === 'imprevistos' || !plan.proxima_fecha) return [];
   const dias = diffDiasIso(hoyIso, plan.proxima_fecha);
@@ -182,9 +190,50 @@ export function avisosPreventivosPendientes(
   return out;
 }
 
-/** Devuelve la orden de trabajo abierta (pendiente o en_curso) del plan, si existe. */
+/** Devuelve la orden de trabajo abierta (pendiente, en_curso o en_espera) del plan, si existe. */
 export function tieneOtAbierta(planId: string, workOrders: WorkOrder[]): WorkOrder | undefined {
   return workOrders.find((w) => w.plan_id === planId && w.estado !== 'completada');
+}
+
+/** ¿Puede este rol registrar/modificar comentarios, repuestos o costos en la OT? En completada solo gestores. */
+export function otEditable(estado: WOStatus, rol?: Role | string | null): boolean {
+  return estado === 'completada' ? esGestor(rol) : esMantencion(rol);
+}
+
+/** Activo asociado a un documento de costo (por falla o por orden de trabajo, sin duplicar). */
+export function costoAssetId(
+  c: Pick<CostDoc, 'failure_id' | 'work_order_id'>,
+  failures: Pick<Failure, 'id' | 'asset_id'>[],
+  workOrders: Pick<WorkOrder, 'id' | 'asset_id'>[],
+): string | null {
+  if (c.failure_id) return failures.find((f) => f.id === c.failure_id)?.asset_id ?? null;
+  if (c.work_order_id) return workOrders.find((w) => w.id === c.work_order_id)?.asset_id ?? null;
+  return null;
+}
+
+/** Costos de documentos por activo para un rango de fechas [fromIso, toIso], sumando fallas del periodo y OT preventivas del periodo sin duplicar. */
+export function costosPeriodoPorActivo(
+  costDocs: Pick<CostDoc, 'failure_id' | 'work_order_id' | 'monto' | 'fecha'>[],
+  periodFailureIds: Set<string>,
+  failures: Pick<Failure, 'id' | 'asset_id'>[],
+  workOrders: Pick<WorkOrder, 'id' | 'asset_id'>[],
+  fromIso: string,
+  toIso: string,
+): Map<string, number> {
+  const byAsset = new Map<string, number>();
+  for (const c of costDocs) {
+    if (c.failure_id) {
+      if (!periodFailureIds.has(c.failure_id)) continue;
+      const aid = failures.find((f) => f.id === c.failure_id)?.asset_id;
+      if (aid) byAsset.set(aid, (byAsset.get(aid) ?? 0) + c.monto);
+    } else if (c.work_order_id) {
+      const fecha = c.fecha.slice(0, 10);
+      if (fecha < fromIso || fecha > toIso) continue;
+      const aid = workOrders.find((w) => w.id === c.work_order_id)?.asset_id;
+      if (aid) byAsset.set(aid, (byAsset.get(aid) ?? 0) + c.monto);
+    }
+  }
+  return byAsset;
 }
 
 export interface IntervencionHistorial {

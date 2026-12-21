@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { insert, list, remove, supabase, uid, update } from './db';
 import { useApp } from './app';
-import { anulados, valorPorFalla, type FilaPlan } from './inventory';
+import { anulados, valorPorFalla, valorPorOrden, type FilaPlan } from './inventory';
 import type { InventoryItem, InventoryMovement } from './types';
 
 /** Mensaje claro cuando falta aplicar una migración del inventario en Supabase. */
@@ -28,6 +28,16 @@ export async function quitarDeFalla(m: InventoryMovement, autor: string, numero:
   }
   if (anulados(await list('inventory_movements')).has(m.id)) throw new Error('Ese ítem ya fue quitado de la falla.');
   await registrarMovimiento({ item_id: m.item_id, tipo: 'ajuste', cantidad: -m.cantidad, failure_id: m.failure_id, valor_unitario: m.valor_unitario, nota: `Quitado de la falla #${numero}`, autor, anula_id: m.id });
+}
+/** Quita un repuesto o herramienta de una orden de trabajo sin borrar el kardex (movimiento inverso). */
+export async function quitarDeOrden(m: InventoryMovement, autor: string): Promise<void> {
+  if (supabase) {
+    const { error } = await supabase.rpc('inventario_devolver', { p_mov: m.id });
+    if (error) throw errMsg(error, 'inventario_devolver', '0020');
+    return;
+  }
+  if (anulados(await list('inventory_movements')).has(m.id)) throw new Error('Ese ítem ya fue quitado de la OT.');
+  await registrarMovimiento({ item_id: m.item_id, tipo: 'ajuste', cantidad: -m.cantidad, failure_id: null, work_order_id: m.work_order_id ?? null, valor_unitario: m.valor_unitario, nota: 'Quitado de la OT', autor, anula_id: m.id });
 }
 /** Ajuste por conteo físico: la diferencia se calcula con el stock real del momento (en Supabase, dentro de la base de datos). Devuelve la diferencia registrada. */
 export async function registrarConteo(itemId: string, contado: number, nota: string, autor: string): Promise<number> {
@@ -87,14 +97,27 @@ export async function subirFotoItem(itemId: string, dataUrl: string): Promise<st
 /** Máximo de movimientos que se muestran por ítem (los más recientes). */
 export const MAX_KARDEX = 1000;
 /** Movimientos de un ítem o de una falla, del más nuevo al más antiguo. */
-export async function movimientos(f: { item_id: string } | { failure_id: string }): Promise<InventoryMovement[]> {
-  const [col, val] = 'item_id' in f ? ['item_id', f.item_id] as const : ['failure_id', f.failure_id] as const;
+export async function movimientos(f: { item_id: string } | { failure_id: string } | { work_order_id: string }): Promise<InventoryMovement[]> {
+  const [col, val] = 'item_id' in f
+    ? ['item_id', f.item_id] as const
+    : 'failure_id' in f
+      ? ['failure_id', f.failure_id] as const
+      : ['work_order_id', f.work_order_id] as const;
   if (supabase) {
     const { data, error } = await supabase.from('inventory_movements').select('*').eq(col, val).order('creado', { ascending: false }).limit(MAX_KARDEX);
     if (error) throw error;
     return data as InventoryMovement[];
   }
   return (await list('inventory_movements')).filter((m) => m[col] === val).sort((a, b) => b.creado.localeCompare(a.creado));
+}
+/** Valor neto de repuestos consumidos por orden de trabajo (vista inventario_valor_ordenes). */
+export async function valorOrdenes(): Promise<Map<string, { valor: number; sin_valor: boolean }>> {
+  if (supabase) {
+    const { data, error } = await supabase.from('inventario_valor_ordenes').select('*');
+    if (error) return new Map();
+    return new Map((data as { work_order_id: string; valor: number; sin_valor: boolean }[]).map((r) => [r.work_order_id, { valor: Number(r.valor), sin_valor: r.sin_valor }]));
+  }
+  return valorPorOrden(await list('inventory_movements'));
 }
 /** Valor neto de repuestos consumidos por falla (vista inventario_valor_fallas). Se muestra aparte de los costos de documentos. */
 export async function valorFallas(): Promise<Map<string, { valor: number; sin_valor: boolean }>> {
@@ -110,9 +133,9 @@ export async function valorFallas(): Promise<Map<string, { valor: number; sin_va
  * Movimientos de un ítem o una falla, leídos al abrir la pantalla. Se vuelven a leer cuando cambia el stock del inventario
  * (refresco automático o una acción propia que recarga inventory_items).
  */
-export function useMovimientos(f: { item_id: string } | { failure_id: string }) {
+export function useMovimientos(f: { item_id: string } | { failure_id: string } | { work_order_id: string }) {
   const { data } = useApp();
-  const key = 'item_id' in f ? `i:${f.item_id}` : `f:${f.failure_id}`;
+  const key = 'item_id' in f ? `i:${f.item_id}` : 'failure_id' in f ? `f:${f.failure_id}` : `w:${f.work_order_id}`;
   const [st, setSt] = useState<{ key: string; movs: InventoryMovement[] } | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => {
@@ -127,6 +150,13 @@ export function useValorFallas() {
   const { data } = useApp();
   const [v, setV] = useState<Map<string, { valor: number; sin_valor: boolean }>>(new Map());
   useEffect(() => { let alive = true; void valorFallas().then((m) => { if (alive) setV(m); }); return () => { alive = false; }; }, [data.failures, data.inventory_items]);
+  return v;
+}
+/** Valor de repuestos consumidos por orden de trabajo; se actualiza junto con las OT y el inventario. */
+export function useValorOrdenes() {
+  const { data } = useApp();
+  const [v, setV] = useState<Map<string, { valor: number; sin_valor: boolean }>>(new Map());
+  useEffect(() => { let alive = true; void valorOrdenes().then((m) => { if (alive) setV(m); }); return () => { alive = false; }; }, [data.work_orders, data.inventory_items]);
   return v;
 }
 

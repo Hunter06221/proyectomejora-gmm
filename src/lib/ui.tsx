@@ -1,4 +1,4 @@
-import type { Asset, FailureKind, FailureStatus, AssetStatus } from './types';
+import type { Asset, FailureKind, FailureStatus, AssetStatus, WOStatus } from './types';
 
 export const ASSET_STATUS: Record<AssetStatus, [string, string]> = {
   operativo: ['Operativo', 'ok'], fuera_servicio: ['Fuera de servicio', 'bad'],
@@ -11,6 +11,10 @@ export const FAIL_STATUS: Record<FailureStatus, [string, string]> = {
 export const Badge = ({ t, c = '' }: { t: string; c?: string }) => <span className={`badge ${c}`}>{t}</span>;
 export const AssetBadge = ({ s }: { s: AssetStatus }) => <Badge t={ASSET_STATUS[s][0]} c={ASSET_STATUS[s][1]} />;
 export const FailBadge = ({ s }: { s: FailureStatus }) => <Badge t={FAIL_STATUS[s][0]} c={FAIL_STATUS[s][1]} />;
+export const WO_STATUS: Record<WOStatus, [string, string]> = {
+  pendiente: ['Pendiente', ''], en_curso: ['En curso', 'warn'], en_espera: ['En espera', 'info'], completada: ['Completada', 'ok'],
+};
+export const WoBadge = ({ s }: { s: WOStatus }) => <Badge t={(WO_STATUS[s] ?? [s, ''])[0]} c={(WO_STATUS[s] ?? [s, ''])[1]} />;
 export const KIND: Record<FailureKind, string> = { falla: 'Falla', hallazgo: 'Hallazgo' };
 export const KindBadge = ({ k }: { k?: FailureKind }) => <Badge t={KIND[k ?? 'falla']} c={k === 'hallazgo' ? 'warn' : ''} />;
 export const SevBadge = ({ s }: { s: 'urgente' | 'informativo' }) => <Badge t={s === 'urgente' ? 'Urgente' : 'Informativo'} c={s === 'urgente' ? 'bad' : 'info'} />;
