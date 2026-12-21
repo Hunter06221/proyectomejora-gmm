@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isDemo, supabase } from './db';
+import { dispatchPreventivePush } from './push';
 
 /** Aviso guardado en la bandeja de la App (tabla notifications; lo crea la función send-push). */
 export interface Notice { id: string; title: string; body: string; url: string; created: string; read_at: string | null }
@@ -12,7 +13,9 @@ export async function syncPreventiveAlerts(): Promise<number> {
   try {
     const { data, error } = await supabase.rpc('sync_preventive_notifications');
     if (error) return 0;
-    return typeof data === 'number' ? data : 0;
+    const n = typeof data === 'number' ? data : 0;
+    dispatchPreventivePush(); // por si quedaron avisos preventivos sin push (p. ej. un despacho fallido); si no hay, no hace nada
+    return n;
   } catch {
     return 0;
   }

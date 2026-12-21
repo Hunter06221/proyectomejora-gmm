@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Top } from '../components/Brand';
+import VoiceField from '../components/VoiceField';
 import { useApp } from '../lib/app';
 import { update } from '../lib/db';
 import { syncPreventiveAlerts } from '../lib/inbox';
@@ -92,15 +93,7 @@ export default function WorkOrders() {
               </select>
             </label>
           </div>
-          <label className="f">
-            Descripción de lo realizado {completing.tipo === 'preventivo' ? '*' : '(opcional)'}
-            <textarea
-              rows={3}
-              placeholder="Detalla qué trabajo se realizó, mediciones, ajustes o repuestos revisados…"
-              value={resultado}
-              onChange={(e) => setResultado(e.target.value)}
-            />
-          </label>
+          <VoiceField label={`Descripción de lo realizado ${completing.tipo === 'preventivo' ? '*' : '(opcional)'}`} rows={3} placeholder="Detalla qué trabajo se realizó, mediciones, ajustes o repuestos revisados…" value={resultado} onChange={setResultado} />
           <div className="row">
             <button type="button" className="btn accent" disabled={busy} onClick={() => void confirmarCompletar()}>
               {busy ? 'Guardando…' : 'Confirmar cierre'}

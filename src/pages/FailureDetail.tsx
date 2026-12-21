@@ -1,5 +1,5 @@
 import { Top } from '../components/Brand';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Camera, FileText, Loader2 } from 'lucide-react';
 import { useApp } from '../lib/app';
@@ -15,6 +15,7 @@ import FailureInventory from '../components/FailureInventory';
 import { movimientos } from '../lib/inventoryDb';
 import { lineasDeFalla, repuestosEditables } from '../lib/inventory';
 import PhotoAttach from '../components/PhotoAttach';
+import VoiceField from '../components/VoiceField';
 import { uploadCommentPhotos } from '../lib/photos';
 import { deleteFailure, deletionImpact } from '../lib/failureAdmin';
 import { allowedTransitions, changeStatus, isAreaOwner } from '../lib/workflow';
@@ -35,6 +36,15 @@ export default function FailureDetail() {
   const [sol, setSol] = useState<string | null>(null); // null = sin editar: se usa la solución ya guardada
   const nav = useNavigate();
   const [editing, setEditing] = useState(false); const [delBusy, setDelBusy] = useState(false); const [delErr, setDelErr] = useState('');
+  // Solución aplicada (Gestión de Mantenimiento): editable y dictable; se guarda al salir del campo, como antes.
+  const [notaSol, setNotaSol] = useState<string | null>(null);
+  const guardarNotaSol = async (v: string) => { if (!f || v.trim() === f.nota_solucion) return; await update('failures', f.id, { nota_solucion: v.trim() }); await reload(); };
+  // Si se dicta, el foco pasa al botón "Dictar" antes de que llegue el texto: se guarda solo, poco después del último cambio.
+  useEffect(() => {
+    if (notaSol === null || !f || notaSol.trim() === f.nota_solucion) return;
+    const t = setTimeout(() => { void guardarNotaSol(notaSol); }, 1500);
+    return () => clearTimeout(t);
+  }, [notaSol, f?.nota_solucion]); // eslint-disable-line react-hooks/exhaustive-deps
   const camIn = useRef<HTMLInputElement>(null); const fileIn = useRef<HTMLInputElement>(null);
   if (!f) return <div className="muted">Falla no encontrada. <Link to="/fallas">Volver</Link></div>;
   const asset = data.assets.find((a) => a.id === f.asset_id);
@@ -114,7 +124,8 @@ export default function FailureDetail() {
               <option value="">Sin asignar</option>{data.profiles.filter((p) => esMantencion(p.rol)).map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
             </select></label>
         </div>
-        <label className="f">Solución aplicada<textarea disabled={!isMant} placeholder={isMant ? 'Qué se hizo para resolverlo (se pide al marcar el caso como Resuelto)' : ''} defaultValue={f.nota_solucion} key={f.nota_solucion} onBlur={async (e) => { if (e.target.value !== f.nota_solucion) { await update('failures', f.id, { nota_solucion: e.target.value.trim() }); await reload(); } }} /></label>
+        <VoiceField label="Solución aplicada" disabled={!isMant} placeholder={isMant ? 'Qué se hizo para resolverlo (se pide al marcar el caso como Resuelto)' : ''} value={notaSol ?? f.nota_solucion} onChange={setNotaSol}
+          onBlur={() => { if (notaSol !== null) void guardarNotaSol(notaSol); }} />
       </div>
 
       <div className="card" style={{ marginTop: 16 }}><h2>Historial y comentarios</h2>
@@ -122,13 +133,13 @@ export default function FailureDetail() {
           {fb.map((x) => <div key={x.id} className="card" style={{ background: 'var(--surface-alt)' }}><div className="row"><b>{who(x.autor)}</b><span className="muted">{fmt(x.creado)}</span>{x.estado && <FailBadge s={x.estado} />}</div><div style={{ whiteSpace: 'pre-wrap' }}>{x.comentario}</div>{!!x.fotos?.length && <div className="photos" style={{ marginTop: 8 }}>{x.fotos.map((u, i) => <a key={i} href={u} target="_blank" rel="noreferrer"><img src={u} alt={`Foto ${i + 1} del comentario`} /></a>)}</div>}</div>)}
           {!fb.length && <div className="muted">Aún sin comentarios.</div>}
           {(isMant || owner || f.reportado_por === me!.id) && <>
-            <textarea placeholder={isMant ? 'Diagnóstico, acción tomada, repuestos…' : owner ? 'Comentario de validación…' : 'Agregar información…'} value={txt} onChange={(e) => setTxt(e.target.value)} />
+            <VoiceField label="Comentario" placeholder={isMant ? 'Diagnóstico, acción tomada, repuestos…' : owner ? 'Comentario de validación…' : 'Agregar información…'} value={txt} onChange={setTxt} />
             <PhotoAttach value={shots} onChange={setShots} />
             <div className="row">
               {next.length > 0 && <select style={{ maxWidth: 240 }} value={st} onChange={(e) => setSt(e.target.value as FailureStatus | '')}><option value="">Sin cambiar estado</option>{next.map((s) => <option key={s} value={s}>Pasar a {FAIL_STATUS[s][0]}</option>)}</select>}
               <button className="btn" disabled={sending} onClick={send}>{sending ? 'Enviando…' : 'Enviar'}</button>
             </div>
-            {st === 'resuelto' && <label className="f">Solución aplicada *<textarea value={sol ?? f.nota_solucion} onChange={(e) => setSol(e.target.value)} placeholder="Qué se hizo para resolver el problema" /></label>}
+            {st === 'resuelto' && <VoiceField label="Solución aplicada" required value={sol ?? f.nota_solucion} onChange={setSol} placeholder="Qué se hizo para resolver el problema" />}
             {err && <div className="alert red">{err}</div>}
           </>}
         </div>

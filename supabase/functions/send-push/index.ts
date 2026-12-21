@@ -6,7 +6,7 @@ import { noticeAreaAssigned, noticeCaseAssigned, noticeFailureCreated, noticeSta
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-dispatch-secret',
 };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 const SUBJECT = 'https://gmm-glasstech-operaciones.vercel.app';
@@ -18,14 +18,33 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Método no permitido' }, 405);
 
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+
+  const body = await req.json().catch(() => ({}));
+  const action = String(body.action ?? '');
+
+  // Despacho de avisos preventivos por push: lo pide el trabajo programado de la base de datos (pg_cron + pg_net)
+  // con el secreto compartido, o un usuario con sesión después de generar los avisos al abrir la App.
+  if (action === 'dispatch-preventive') {
+    const given = req.headers.get('x-dispatch-secret') ?? '';
+    let allowed = false;
+    if (given) {
+      const { data: secret } = await db.rpc('push_dispatch_secret');
+      allowed = typeof secret === 'string' && secret.length > 0 && sameSecret(given, secret);
+    } else {
+      const t = (req.headers.get('Authorization') ?? '').replace(/^Bearer /i, '');
+      const { data: u } = t ? await db.auth.getUser(t) : { data: null };
+      if (u?.user) allowed = !!(await db.from('profiles').select('id').eq('id', u.user.id).maybeSingle()).data;
+    }
+    if (!allowed) return json({ error: 'No autorizado' }, 401);
+    return json(await dispatchPreventive(db));
+  }
+
   const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer /i, '');
   const { data: caller } = await db.auth.getUser(token);
   if (!caller?.user) return json({ error: 'No autenticado' }, 401);
   const { data: me } = await db.from('profiles').select('id, rol').eq('id', caller.user.id).maybeSingle();
   if (!me) return json({ error: 'Sin perfil' }, 403);
 
-  const body = await req.json().catch(() => ({}));
-  const action = String(body.action ?? '');
 
   // Claves VAPID: se crean una vez.
   const keys = async () => {
@@ -131,3 +150,57 @@ Deno.serve(async (req) => {
   if (dead.length) await db.from('push_subscriptions').delete().in('endpoint', dead);
   return finish({ sent, devices: subs.length, failed: errors.length, errors, dead: dead.length, sin_dispositivo: sinDispositivo, bandeja: !inboxErr });
 });
+
+/** Comparación en tiempo constante del secreto de despacho. */
+function sameSecret(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+type Db = ReturnType<typeof createClient>;
+
+/**
+ * Envía por push los avisos preventivos quincenales que están en la bandeja y aún no se despacharon.
+ * claim_preventive_push los marca como despachados al tomarlos, así dos despachos simultáneos no duplican envíos.
+ * Se agrupan por aviso (mismo plan, fecha y tipo): un push por dispositivo con la cantidad de avisos.
+ */
+async function dispatchPreventive(db: Db): Promise<Record<string, unknown>> {
+  const { data: claimed, error } = await db.rpc('claim_preventive_push', { lim: 500 });
+  if (error) { console.error('claim_preventive_push', error.message); return { ok: false, error: error.message }; }
+  const rows = (claimed ?? []) as { id: string; profile_id: string; title: string; body: string; url: string; tag: string }[];
+  const summary: Record<string, unknown> = { ok: true, claimed: rows.length, sent: 0, devices: 0 };
+  if (rows.length) {
+    const groups = new Map<string, { title: string; body: string; url: string; tag: string; recipients: Set<string> }>();
+    for (const r of rows) {
+      const g = groups.get(r.tag) ?? { title: r.title, body: r.body, url: r.url, tag: r.tag, recipients: new Set<string>() };
+      g.recipients.add(r.profile_id); groups.set(r.tag, g);
+    }
+    const people = [...new Set(rows.map((r) => r.profile_id))];
+    const { data: subs } = await db.from('push_subscriptions').select('endpoint, p256dh, auth, profile_id').in('profile_id', people);
+    summary.groups = groups.size; summary.devices = subs?.length ?? 0;
+    if (subs?.length) {
+      let { data: k } = await db.from('push_config').select('public_key, private_key').eq('id', 1).maybeSingle();
+      if (!k) {
+        const nk = webpush.generateVAPIDKeys();
+        await db.from('push_config').upsert({ id: 1, public_key: nk.publicKey, private_key: nk.privateKey }, { onConflict: 'id', ignoreDuplicates: true });
+        ({ data: k } = await db.from('push_config').select('public_key, private_key').eq('id', 1).maybeSingle());
+      }
+      webpush.setVapidDetails(SUBJECT, k!.public_key, k!.private_key);
+      let sent = 0; const dead: string[] = [];
+      for (const g of groups.values()) {
+        const payload = JSON.stringify({ title: g.title, body: g.body, url: g.url, tag: g.tag });
+        await Promise.all(subs.filter((s) => g.recipients.has(s.profile_id)).map(async (s) => {
+          try { await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 86400, urgency: 'normal' }); sent++; }
+          catch (e) { const code = (e as { statusCode?: number }).statusCode; if (code === 404 || code === 410) dead.push(s.endpoint); else console.error('push preventivo', code, (e as Error).message); }
+        }));
+      }
+      if (dead.length) await db.from('push_subscriptions').delete().in('endpoint', dead);
+      summary.sent = sent;
+    }
+  }
+  // Si quedaron más pendientes que el límite, se pide otro despacho en la próxima pasada del trabajo programado.
+  console.log(JSON.stringify({ fn: 'send-push', event: 'dispatch-preventive', ...summary }));
+  return summary;
+}

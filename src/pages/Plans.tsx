@@ -3,6 +3,7 @@ import { useSearchParams, Link } from 'react-router-dom';
 import { Download, FileSpreadsheet, Plus, Wrench, CheckCircle2, Clock, AlertTriangle } from 'lucide-react';
 import { Top } from '../components/Brand';
 import PlansImport from '../components/PlansImport';
+import VoiceField from '../components/VoiceField';
 import { useApp } from '../lib/app';
 import { insert, remove, uid, update } from '../lib/db';
 import { syncPreventiveAlerts } from '../lib/inbox';
@@ -442,14 +443,8 @@ export default function Plans() {
               </select>
             </label>
           </div>
-          <label className="f">
-            Actividad / tarea preventiva *
-            <input value={imp.actividad} placeholder="Ej.: Lubricación preventiva de cadena / Ajuste de tensión" onChange={(e) => setImp({ ...imp, actividad: e.target.value })} />
-          </label>
-          <label className="f">
-            Descripción de lo realizado *
-            <textarea rows={3} value={imp.descripcion} placeholder="Detalla qué se inspeccionó, ajustó o lubricó y cómo quedó el equipo…" onChange={(e) => setImp({ ...imp, descripcion: e.target.value })} />
-          </label>
+          <VoiceField label="Actividad / tarea preventiva" required multiline={false} value={imp.actividad} placeholder="Ej.: Lubricación preventiva de cadena / Ajuste de tensión" onChange={(v) => setImp((cur) => ({ ...cur, actividad: v }))} />
+          <VoiceField label="Descripción de lo realizado" required rows={3} value={imp.descripcion} placeholder="Detalla qué se inspeccionó, ajustó o lubricó y cómo quedó el equipo…" onChange={(v) => setImp((cur) => ({ ...cur, descripcion: v }))} />
           <div className="row">
             <button type="button" className="btn accent" disabled={busy} onClick={() => void registrarImprevisto()}>
               {busy ? 'Guardando…' : 'Guardar imprevisto'}
@@ -622,15 +617,7 @@ export default function Plans() {
                   </select>
                 </label>
               </div>
-              <label className="f">
-                Descripción de lo realizado *
-                <textarea
-                  rows={3}
-                  value={otResultado}
-                  placeholder="Detalla el trabajo ejecutado en el activo…"
-                  onChange={(e) => setOtResultado(e.target.value)}
-                />
-              </label>
+              <VoiceField label="Descripción de lo realizado" required rows={3} value={otResultado} placeholder="Detalla el trabajo ejecutado en el activo…" onChange={setOtResultado} />
               <div className="row">
                 <button type="button" className="btn accent sm" disabled={busy} onClick={() => void completarOtDesdeDetalle()}>
                   {busy ? 'Guardando…' : 'Confirmar cierre de OT'}

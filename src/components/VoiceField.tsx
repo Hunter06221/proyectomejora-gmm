@@ -9,10 +9,10 @@ const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator
 let active: { abort(): void } | null = null;
 const wait = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
-interface Props { label: string; value: string; onChange: (v: string) => void; multiline?: boolean; required?: boolean; hint?: string }
+interface Props { label: string; value: string; onChange: (v: string) => void; multiline?: boolean; required?: boolean; hint?: string; placeholder?: string; disabled?: boolean; onBlur?: () => void; rows?: number }
 
 /** Campo de texto que se puede escribir o dictar por voz (español de Chile): lo dictado se agrega al texto. */
-export default function VoiceField({ label, value, onChange, multiline = true, required, hint }: Props) {
+export default function VoiceField({ label, value, onChange, multiline = true, required, hint, placeholder, disabled, onBlur, rows }: Props) {
   const supported = SR() !== null;
   const [on, setOn] = useState(false); const [msg, setMsg] = useState('');
   const [diag, setDiag] = useState<{ audio: boolean; sound: boolean; speech: boolean; results: number; error: string } | null>(null);
@@ -74,15 +74,15 @@ export default function VoiceField({ label, value, onChange, multiline = true, r
     <div className="f">
       <span className="row" style={{ justifyContent: 'space-between' }}>
         <span>{label}{required && ' *'}</span>
-        {supported && <button type="button" className={`btn sm ${on ? 'danger' : 'sec'}`} onClick={on ? stop : () => void start()} aria-pressed={on}>{on ? <><Square size={14} />Detener</> : <><Mic size={14} />Dictar</>}</button>}
+        {supported && !disabled && <button type="button" className={`btn sm ${on ? 'danger' : 'sec'}`} onClick={on ? stop : () => void start()} aria-pressed={on}>{on ? <><Square size={14} />Detener</> : <><Mic size={14} />Dictar</>}</button>}
       </span>
       {multiline
-        ? <textarea value={value} readOnly={on} onChange={(e) => onChange(e.target.value)} aria-label={label} />
-        : <input value={value} readOnly={on} onChange={(e) => onChange(e.target.value)} aria-label={label} />}
+        ? <textarea value={value} rows={rows} placeholder={placeholder} disabled={disabled} readOnly={on} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} aria-label={label} />
+        : <input value={value} placeholder={placeholder} disabled={disabled} readOnly={on} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} aria-label={label} />}
       {on && <span className="muted">● Escuchando… habla con normalidad y toca "Detener" al terminar.</span>}
       {diag && (on || diag.results === 0) && <span className="muted" style={{ fontSize: 12 }}>Diagnóstico: audio {diag.audio ? '✓' : '✗'} · sonido {diag.sound ? '✓' : '✗'} · voz {diag.speech ? '✓' : '✗'} · textos recibidos {diag.results}{diag.error ? ` · error: ${diag.error}` : ''}</span>}
       {msg && <span className="alert">{msg}</span>}
-      {!supported && <span className="muted">Este navegador no dicta por voz en la app; usa el micrófono del teclado de tu teléfono.</span>}
+      {!supported && !disabled && <span className="muted">Este navegador no dicta por voz en la app; usa el micrófono del teclado de tu teléfono.</span>}
       {hint && !on && <span className="muted">{hint}</span>}
     </div>
   );

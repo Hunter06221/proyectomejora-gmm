@@ -57,6 +57,12 @@ export async function deviceCounts(): Promise<Record<string, number> | null> {
   } catch { return null; }
 }
 
+/** Pide enviar por push los avisos preventivos nuevos de la bandeja (la función los marca para no repetir). No bloquea. */
+export function dispatchPreventivePush() {
+  if (!supabase) return;
+  void call({ action: 'dispatch-preventive' }).catch(() => {});
+}
+
 /** Avisa a los demás de un evento (la función decide los destinatarios). No bloquea ni falla la acción del usuario. */
 export function notifyEvent(body: { event: 'failure_created' | 'status_changed' | 'case_assigned' | 'area_assigned'; failure_id?: string; feedback_id?: string; assignment_id?: string }) {
   if (!supabase) return;
