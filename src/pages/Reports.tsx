@@ -1,6 +1,6 @@
 import { Top } from '../components/Brand';
 import { useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, FileSpreadsheet } from 'lucide-react';
 import { useApp } from '../lib/app';
 import { availability, downtimeHours, mtbf, mttr } from '../lib/kpi';
 import { costosPeriodoPorActivo } from '../lib/preventive';
@@ -16,6 +16,7 @@ export default function Reports() {
   const [from, setFrom] = useState(iso(new Date(Date.now() - 90 * 86400000)));
   const [to, setTo] = useState(iso(new Date()));
   const [area, setArea] = useState('');
+  const [exportingXlsx, setExportingXlsx] = useState(false);
   const f0 = new Date(`${from}T00:00:00`), t0 = new Date(`${to}T23:59:59`);
   const schedOf = makeSchedOf(data.assets, data.areas); const now = new Date();
   const inArea = (assetId: string) => !area || areaOfAsset(assetId, data.assets) === area;
@@ -61,9 +62,32 @@ export default function Reports() {
     Object.assign(document.createElement('a'), { href: url, download: `gmm-reporte-${from}_${to}.csv` }).click();
   };
 
+  const exportExcel = async () => {
+    setExportingXlsx(true);
+    try {
+      const { downloadReportExcel } = await import('../lib/reportsExcel');
+      downloadReportExcel({ data, from, to, valorFallas, valorOrdenes });
+    } finally {
+      setExportingXlsx(false);
+    }
+  };
+
   return (
     <>
-      <Top><h1>Reportes</h1><button className="btn sec" onClick={csv}><Download size={16} />Exportar CSV</button></Top>
+      <Top>
+        <h1>Reportes</h1>
+        <div className="row" style={{ gap: 8 }}>
+          <button
+            className="btn"
+            onClick={exportExcel}
+            disabled={exportingXlsx}
+            title="Descarga un libro Excel con todas las áreas del periodo, filtros por área, confiabilidad y gráficos"
+          >
+            <FileSpreadsheet size={16} />{exportingXlsx ? 'Generando Excel…' : 'Exportar Excel'}
+          </button>
+          <button className="btn sec" onClick={csv}><Download size={16} />Exportar CSV</button>
+        </div>
+      </Top>
       <div className="card row" style={{ marginBottom: 16 }}>
         <label className="f">Desde<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="f">Hasta<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
