@@ -15,7 +15,7 @@ const LS = 'gmm-demo-v1';
 type Store = { [K in TableName]: Tables[K][] };
 
 /** Tablas nuevas que un almacenamiento demo antiguo puede no tener todavía. */
-const NEW_TABLES = { preventive_interventions: [], inventory_items: [], inventory_movements: [], capex_projects: [], capex_tasks: [], capex_resources: [], capex_docs: [], capex_photos: [], capex_notes: [] };
+const NEW_TABLES = { work_order_comments: [], preventive_interventions: [], inventory_items: [], inventory_movements: [], capex_projects: [], capex_tasks: [], capex_resources: [], capex_docs: [], capex_photos: [], capex_notes: [] };
 
 function loadStore(): Store {
   try {
@@ -35,7 +35,7 @@ function saveStore(st: Store) {
 export const INVENTORY_TABLES: TableName[] = ['inventory_items', 'inventory_movements'];
 /** Tablas de Proyecciones CAPEX (migración 0015): igual, opcionales. */
 export const CAPEX_TABLES: TableName[] = ['capex_projects', 'capex_tasks', 'capex_resources', 'capex_docs', 'capex_photos', 'capex_notes'];
-export const OPTIONAL_TABLES: TableName[] = ['preventive_interventions', ...INVENTORY_TABLES, ...CAPEX_TABLES];
+export const OPTIONAL_TABLES: TableName[] = ['work_order_comments', 'preventive_interventions', ...INVENTORY_TABLES, ...CAPEX_TABLES];
 /** true si la base de datos todavía no tiene las tablas del inventario (falta aplicar la migración 0012). */
 export let inventoryMissing = false;
 /** true si la base de datos todavía no tiene las tablas de CAPEX (falta aplicar la migración 0015). */

@@ -16,6 +16,7 @@ import FailureNew from './pages/FailureNew';
 import FailureDetail from './pages/FailureDetail';
 import Plans from './pages/Plans';
 import WorkOrders from './pages/WorkOrders';
+import WorkOrderDetail from './pages/WorkOrderDetail';
 import Costs from './pages/Costs';
 import Reports from './pages/Reports';
 import UsersPage from './pages/Users';
@@ -70,6 +71,7 @@ export function App() {
           <Route path="/capex" element={solo('/capex', <Capex />)} />
           <Route path="/capex/:id" element={solo('/capex', <CapexDetail />)} />
           <Route path="/ordenes" element={solo('/ordenes', <WorkOrders />)} />
+          <Route path="/ordenes/:id" element={solo('/ordenes', <WorkOrderDetail />)} />
           <Route path="/planes" element={solo('/planes', <Plans />)} />
           <Route path="/costos" element={solo('/costos', <Costs />)} />
           <Route path="/reportes" element={solo('/reportes', <Reports />)} />

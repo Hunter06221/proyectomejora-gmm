@@ -22,7 +22,7 @@ import {
   nombreResponsable,
   tieneOtAbierta,
 } from '../lib/preventive';
-import { Badge, assetLabel, fmt, fmtDate } from '../lib/ui';
+import { Badge, WO_STATUS, WoBadge, assetLabel, fmt, fmtDate } from '../lib/ui';
 import type { Plan, PlanFrequency, WorkOrder } from '../lib/types';
 
 type Panel = 'none' | 'nuevo' | 'imprevisto' | 'importar';
@@ -98,10 +98,12 @@ export default function Plans() {
 
   // Resumen de semáforo sobre todos los planes
   const resumen = useMemo(() => {
-    let verde = 0; let amarillo = 0; let rojo = 0; let impPlanes = 0;
+    let verde = 0; let amarillo = 0; let rojo = 0; let espera = 0; let impPlanes = 0;
     for (const p of data.plans) {
-      const s = calcularSemaforo(p, hoy);
-      if (s.estado === 'verde') verde++;
+      const ot = tieneOtAbierta(p.id, data.work_orders);
+      const s = calcularSemaforo(p, hoy, ot);
+      if (s.estado === 'espera') espera++;
+      else if (s.estado === 'verde') verde++;
       else if (s.estado === 'amarillo') amarillo++;
       else if (s.estado === 'rojo') rojo++;
       else impPlanes++;
@@ -111,9 +113,10 @@ export default function Plans() {
       verde,
       amarillo,
       rojo,
+      espera,
       imprevistos: impPlanes + data.preventive_interventions.length,
     };
-  }, [data.plans, data.preventive_interventions.length, hoy]);
+  }, [data.plans, data.work_orders, data.preventive_interventions.length, hoy]);
 
   // Planes filtrados y ordenados (rojos/amarillos/verdes por próxima fecha; imprevistos al final)
   const rows = useMemo(() => {
@@ -141,8 +144,8 @@ export default function Plans() {
   }, [data.preventive_interventions, filtroFrecuencia, filtroResponsable]);
 
   const selectedPlan: Plan | undefined = selectedId ? data.plans.find((p) => p.id === selectedId) : undefined;
-  const selectedSemaforo = selectedPlan ? calcularSemaforo(selectedPlan, hoy) : null;
   const selectedOtAbierta = selectedPlan ? tieneOtAbierta(selectedPlan.id, data.work_orders) : undefined;
+  const selectedSemaforo = selectedPlan ? calcularSemaforo(selectedPlan, hoy, selectedOtAbierta) : null;
   const selectedHistorial = useMemo(
     () => (selectedPlan ? historialPreventivo(selectedPlan, data.work_orders, data.preventive_interventions) : []),
     [selectedPlan, data.work_orders, data.preventive_interventions],
@@ -463,7 +466,8 @@ export default function Plans() {
           <Badge t={`${resumen.rojo} vencidos (rojo)`} c={resumen.rojo ? 'bad' : ''} />
           <Badge t={`${resumen.amarillo} próximos ≤15 d (amarillo)`} c={resumen.amarillo ? 'warn' : ''} />
           <Badge t={`${resumen.verde} al día (verde)`} c={resumen.verde ? 'ok' : ''} />
-          <Badge t={`${resumen.imprevistos} imprevistos`} c="info" />
+          <Badge t={`${resumen.espera} en espera (azul)`} c={resumen.espera ? 'info' : ''} />
+          <Badge t={`${resumen.imprevistos} imprevistos`} />
         </div>
         <div className="grid g2" style={{ alignItems: 'end' }}>
           <label className="f">
@@ -574,19 +578,24 @@ export default function Plans() {
                   <div className="row" style={{ marginTop: 8, gap: 8, flexWrap: 'wrap' }}>
                     {selectedOtAbierta ? (
                       <>
-                        <Badge t={`OT abierta (${selectedOtAbierta.estado})`} c="warn" />
-                        <button
-                          type="button"
-                          className="btn sm accent"
-                          onClick={() => {
-                            setClosingOt(selectedOtAbierta);
-                            setOtPor(me?.id ?? selectedOtAbierta.asignado_a ?? '');
-                            setOtResultado('');
-                          }}
-                        >
-                          Completar OT
-                        </button>
-                        <Link className="btn ghost sm" to="/ordenes">Ver en Órdenes</Link>
+                        <WoBadge s={selectedOtAbierta.estado} />
+                        {selectedOtAbierta.estado === 'en_espera' && selectedOtAbierta.motivo_espera && (
+                          <span className="muted">Motivo: {selectedOtAbierta.motivo_espera}</span>
+                        )}
+                        {selectedOtAbierta.estado !== 'en_espera' && (
+                          <button
+                            type="button"
+                            className="btn sm accent"
+                            onClick={() => {
+                              setClosingOt(selectedOtAbierta);
+                              setOtPor(me?.id ?? selectedOtAbierta.asignado_a ?? '');
+                              setOtResultado('');
+                            }}
+                          >
+                            Completar OT
+                          </button>
+                        )}
+                        <Link className="btn ghost sm" to={`/ordenes/${selectedOtAbierta.id}`}>Ver detalle OT</Link>
                       </>
                     ) : (
                       <button type="button" className="btn sm" disabled={busy} onClick={() => void generarOt(selectedPlan)}>
@@ -676,9 +685,9 @@ export default function Plans() {
           </thead>
           <tbody>
             {rows.map((p) => {
-              const sem = calcularSemaforo(p, hoy);
-              const freq = inferirFrecuencia(p);
               const otAbierta = tieneOtAbierta(p.id, data.work_orders);
+              const sem = calcularSemaforo(p, hoy, otAbierta);
+              const freq = inferirFrecuencia(p);
               const isSelected = selectedId === p.id;
               return (
                 <tr
@@ -706,7 +715,9 @@ export default function Plans() {
                       <button type="button" className="btn ghost sm" onClick={() => selectPlan(p.id)}>Detalle</button>
                       {can('mantenimiento') && (
                         otAbierta ? (
-                          <Badge t="OT abierta" c="warn" />
+                          <Link className="btn ghost sm" to={`/ordenes/${otAbierta.id}`}>
+                            OT · {WO_STATUS[otAbierta.estado][0]}
+                          </Link>
                         ) : (
                           <button type="button" className="btn sm" disabled={busy} onClick={() => void generarOt(p)}>
                             Generar OT

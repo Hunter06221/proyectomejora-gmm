@@ -4,7 +4,7 @@ export type Severity = 'urgente' | 'informativo';
 export type FailureStatus = 'abierto' | 'en_revision' | 'gestion_compra' | 'resuelto' | 'cerrado';
 export type FailureKind = 'falla' | 'hallazgo';
 export type WOType = 'correctivo' | 'preventivo';
-export type WOStatus = 'pendiente' | 'en_curso' | 'completada';
+export type WOStatus = 'pendiente' | 'en_curso' | 'en_espera' | 'completada';
 export type PlanFrequency = 'semanal' | 'mensual' | 'trimestral' | 'semestral' | 'anual' | 'imprevistos';
 
 export interface Profile { id: string; nombre: string; email: string; rol: Role }
@@ -34,6 +34,12 @@ export interface WorkOrder {
   id: string; failure_id: string | null; plan_id: string | null; asset_id: string; tipo: WOType;
   asignado_a: string | null; estado: WOStatus; descripcion: string; creado: string; inicio: string | null; fin: string | null;
   completado_por?: string | null; resultado?: string;
+  motivo_espera?: string; espera_desde?: string | null;
+}
+/** Comentario con fotos y videos en el detalle de una orden de trabajo (migración 0020). */
+export interface WorkOrderComment {
+  id: string; work_order_id: string; autor: string | null; comentario: string;
+  estado: WOStatus | null; fotos?: string[]; videos?: string[]; creado: string;
 }
 /** Intervención preventiva no planificada (imprevisto) asociada a un activo (migración 0018). */
 export interface PreventiveIntervention {
@@ -67,6 +73,8 @@ export interface InventoryMovement {
   anula_id?: string | null;
   /** Consumo, uso o devolución de un proyecto CAPEX (migración 0015). */
   capex_project_id?: string | null;
+  /** Consumo, uso o devolución de una orden de trabajo (migración 0020). */
+  work_order_id?: string | null;
 }
 
 export type CapexTipo = 'overhaul' | 'reemplazo' | 'mejora' | 'activo_nuevo' | 'infraestructura';
@@ -103,7 +111,7 @@ export interface CapexNote { id: string; project_id: string; contenido: string; 
 
 export interface Tables {
   profiles: Profile; areas: Area; assets: Asset; assignments: Assignment; failures: Failure;
-  feedback: Feedback; plans: Plan; work_orders: WorkOrder; preventive_interventions: PreventiveIntervention; cost_docs: CostDoc;
+  feedback: Feedback; plans: Plan; work_orders: WorkOrder; work_order_comments: WorkOrderComment; preventive_interventions: PreventiveIntervention; cost_docs: CostDoc;
   inventory_items: InventoryItem; inventory_movements: InventoryMovement;
   capex_projects: CapexProject; capex_tasks: CapexTask; capex_resources: CapexResource; capex_docs: CapexDoc; capex_photos: CapexPhoto; capex_notes: CapexNote;
 }
