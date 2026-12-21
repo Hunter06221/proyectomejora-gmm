@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { Top } from '../components/Brand';
 import PushBell from '../components/PushBell';
 import { timeAgo, type Notice } from '../lib/inbox';
+import PushSettings from '../components/PushSettings';
 
 type Inbox = { items: Notice[]; unread: number; markRead: (ids: string[]) => Promise<void>; refresh: () => Promise<void> };
 
@@ -13,6 +14,7 @@ export default function Avisos({ inbox }: { inbox: Inbox }) {
   return (
     <>
       <Top><h1>Avisos</h1><PushBell /></Top>
+      <PushSettings />
       <div className="card">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <p className="muted" style={{ margin: 0 }}>{unread ? `${unread} sin leer` : 'Estás al día.'} Se conservan 30 días.</p>
