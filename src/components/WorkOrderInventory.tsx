@@ -5,8 +5,8 @@ import { useApp } from '../lib/app';
 import { inventoryMissing } from '../lib/db';
 import { esConsumible, lineasDeFalla, opcionesParaFalla, ubicacion } from '../lib/inventory';
 
-const num = (n: number) => Number(n.toFixed(3)).toLocaleString('es-CL');
-const clp = (n: number) => `${Math.round(n).toLocaleString('es-CL')}`;
+const num = (n: number) => Number(Number(n).toFixed(3)).toLocaleString('es-CL');
+const clp = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
 import { quitarDeOrden, registrarMovimiento, useMovimientos } from '../lib/inventoryDb';
 import { Badge } from '../lib/ui';
 import type { InventoryMovement, WorkOrder } from '../lib/types';
