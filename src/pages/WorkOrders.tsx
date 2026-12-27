@@ -3,9 +3,11 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Top } from '../components/Brand';
 import VoiceField from '../components/VoiceField';
 import { useApp } from '../lib/app';
-import { insert, uid, update } from '../lib/db';
+import { cambiarEstadoOt, completarOt } from '../lib/preventiveDb';
+import { archivarInformeOt } from '../lib/workOrderPdf';
+import { areaAndDescendants, areaLabel, areaOptions } from '../lib/areas';
 import { syncPreventiveAlerts } from '../lib/inbox';
-import { calcularProximaFecha, etiquetaPerfil, hoyLocalIso, inferirFrecuencia, nombreResponsable } from '../lib/preventive';
+import { etiquetaPerfil, nombreResponsable } from '../lib/preventive';
 import { Badge, WoBadge, assetLabel, fmt } from '../lib/ui';
 import type { WOStatus, WorkOrder } from '../lib/types';
 
@@ -20,18 +22,13 @@ export default function WorkOrders() {
   const [resultado, setResultado] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [filtroArea, setFiltroArea] = useState('');
 
   const iniciar = async (w: WorkOrder) => {
-    setErr(''); setBusy(true);
+    setErr(''); setMsg(''); setBusy(true);
     try {
-      const nowIso = new Date().toISOString();
-      await update('work_orders', w.id, { estado: 'en_curso', inicio: w.inicio ?? nowIso });
-      if (me) {
-        await insert('work_order_comments', {
-          id: uid(), work_order_id: w.id, autor: me.id, comentario: 'Orden iniciada.',
-          estado: 'en_curso', fotos: [], videos: [], creado: nowIso,
-        });
-      }
+      await cambiarEstadoOt(w, 'en_curso', 'Orden iniciada.', me?.id ?? null);
       await reloadTables(['work_orders', 'work_order_comments']);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'No se pudo iniciar la orden.');
@@ -52,15 +49,8 @@ export default function WorkOrders() {
     if (!motivoEspera.trim()) return setErr('Indica el motivo por el cual la orden pasa a espera.');
     setBusy(true); setErr('');
     try {
-      const nowIso = new Date().toISOString();
       const motivo = motivoEspera.trim();
-      await update('work_orders', waiting.id, { estado: 'en_espera', motivo_espera: motivo, espera_desde: nowIso });
-      if (me) {
-        await insert('work_order_comments', {
-          id: uid(), work_order_id: waiting.id, autor: me.id, comentario: `Orden puesta en espera: ${motivo}`,
-          estado: 'en_espera', fotos: [], videos: [], creado: nowIso,
-        });
-      }
+      await cambiarEstadoOt(waiting, 'en_espera', `Orden puesta en espera: ${motivo}`, me?.id ?? null, motivo);
       await reloadTables(['work_orders', 'work_order_comments']);
       setWaiting(null);
       setMotivoEspera('');
@@ -74,14 +64,7 @@ export default function WorkOrders() {
   const retomar = async (w: WorkOrder) => {
     setErr(''); setBusy(true);
     try {
-      const nowIso = new Date().toISOString();
-      await update('work_orders', w.id, { estado: 'en_curso', espera_desde: null });
-      if (me) {
-        await insert('work_order_comments', {
-          id: uid(), work_order_id: w.id, autor: me.id, comentario: 'Ejecución retomada (sale de espera).',
-          estado: 'en_curso', fotos: [], videos: [], creado: nowIso,
-        });
-      }
+      await cambiarEstadoOt(w, 'en_curso', 'Ejecución retomada (sale de espera).', me?.id ?? null);
       await reloadTables(['work_orders', 'work_order_comments']);
       void syncPreventiveAlerts();
     } catch (e) {
@@ -105,37 +88,20 @@ export default function WorkOrders() {
       setErr('Describe brevemente la actividad realizada antes de completar la orden.');
       return;
     }
-    setBusy(true); setErr('');
+    setBusy(true); setErr(''); setMsg('');
     try {
-      const nowIso = new Date().toISOString();
-      await update('work_orders', completing.id, {
-        estado: 'completada',
-        fin: nowIso,
-        completado_por: completadoPor || me?.id || completing.asignado_a || null,
-        resultado: resultado.trim(),
-        espera_desde: null,
-      });
-      if (completing.plan_id) {
-        const plan = data.plans.find((p) => p.id === completing.plan_id);
-        if (plan) {
-          const freq = inferirFrecuencia(plan);
-          if (freq !== 'imprevistos') {
-            const nuevaProxima = calcularProximaFecha(hoyLocalIso(new Date(nowIso)), freq);
-            await update('plans', plan.id, { proxima_fecha: nuevaProxima });
-          }
-        }
-      }
-      if (me) {
-        await insert('work_order_comments', {
-          id: uid(), work_order_id: completing.id, autor: me.id,
-          comentario: resultado.trim() || 'Orden completada.',
-          estado: 'completada', fotos: [], videos: [], creado: nowIso,
-        });
-      }
+      await completarOt(completing, completadoPor || me?.id || completing.asignado_a || null, resultado.trim() || 'Orden completada.', me?.id ?? null);
       await reloadTables(['work_orders', 'plans', 'work_order_comments']);
       void syncPreventiveAlerts();
+      const w = completing;
       setCompleting(null);
       setResultado('');
+      setMsg('Orden completada. La próxima fecha del plan se recalculó desde hoy.');
+      if (w.tipo === 'preventivo') {
+        const pdf = await archivarInformeOt(w.id);
+        setMsg(pdf.ok ? 'Orden completada e informe PDF archivado.' : `Orden completada. El informe PDF no se pudo archivar (${pdf.error ?? 'sin detalle'}); puedes generarlo desde el detalle de la OT.`);
+        await reloadTables(['work_orders']);
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'No se pudo completar la orden.');
     } finally {
@@ -143,8 +109,14 @@ export default function WorkOrders() {
     }
   };
 
+  const enArea = (w: WorkOrder) => {
+    if (!filtroArea) return true;
+    const area = data.assets.find((a) => a.id === w.asset_id)?.area_id;
+    return !!area && areaAndDescendants(filtroArea, data.areas).has(area);
+  };
   const rows = [...data.work_orders]
     .filter((w) => !filtroEstado || w.estado === filtroEstado)
+    .filter(enArea)
     .sort((a, b) => b.creado.localeCompare(a.creado));
 
   const counts = {
@@ -158,6 +130,7 @@ export default function WorkOrders() {
     <>
       <Top><h1>Órdenes de trabajo</h1></Top>
       {err && !waiting && !completing && <div className="alert red" style={{ marginBottom: 12 }}>{err}</div>}
+      {msg && <div className="alert ok" style={{ marginBottom: 12 }}>{msg}</div>}
 
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -177,6 +150,13 @@ export default function WorkOrders() {
             Completadas ({counts.completada})
           </button>
         </div>
+        <label className="f" style={{ marginTop: 10, maxWidth: 320 }}>
+          Filtrar por área
+          <select value={filtroArea} onChange={(e) => setFiltroArea(e.target.value)}>
+            <option value="">Todas las áreas</option>
+            {areaOptions(data.areas).map((o) => <option key={o.area.id} value={o.area.id}>{areaLabel(o)}</option>)}
+          </select>
+        </label>
       </div>
 
       {waiting && (
@@ -191,14 +171,7 @@ export default function WorkOrders() {
             {waiting.plan_id && ' · Mientras esté en espera, el plan se mostrará en azul y sin avisos de vencimiento.'}
           </p>
           {err && <div className="alert red">{err}</div>}
-          <VoiceField
-            label="Motivo de espera"
-            required
-            rows={2}
-            value={motivoEspera}
-            placeholder="Ej.: Esperando compra de repuesto crítico o fabricación de pieza…"
-            onChange={setMotivoEspera}
-          />
+          <VoiceField label="Motivo de espera" required rows={2} value={motivoEspera} placeholder="Ej.: Esperando compra de repuesto crítico o fabricación de pieza…" onChange={setMotivoEspera} />
           <div className="row">
             <button type="button" className="btn sec" disabled={busy} onClick={() => void confirmarEspera()}>
               {busy ? 'Guardando…' : 'Confirmar espera'}

@@ -257,7 +257,7 @@ export function planificarPlanes(
       out.push({
         ...base,
         accion: 'error',
-        error: `Frecuencia «${f.frecuenciaRaw}» no reconocida. Usa: Semanal, Mensual, Trimestral, Semestral, Anual o Imprevistos.`,
+        error: `Frecuencia «${f.frecuenciaRaw}» no reconocida. Usa: Semanal, Mensual, Bimensual, Trimestral, Semestral, Anual o Imprevistos.`,
       });
       continue;
     }
@@ -394,7 +394,7 @@ export async function descargarPlantillaPlanes(assets: Asset[], profiles: Profil
     ['Paso', 'Indicaciones'],
     ['1. Hoja «Planes»', 'Complete una fila por cada plan preventivo desde la fila 2.'],
     ['2. TAG', 'Use el TAG exacto del activo (ver hoja «Activos GMM»). Si un TAG está repetido o no existe, la app lo marcará como error en la vista previa.'],
-    ['3. Frecuencia', 'Valores válidos: Semanal, Mensual, Trimestral, Semestral, Anual o Imprevistos.'],
+    ['3. Frecuencia', 'Valores válidos: Semanal, Mensual, Bimensual, Trimestral, Semestral, Anual o Imprevistos.'],
     ['4. Próxima fecha', 'Formato dd-mm-aaaa o aaaa-mm-dd. Obligatoria salvo en Imprevistos.'],
     ['5. Tareas', 'Una tarea por línea (Alt+Enter) o separadas por «;».'],
     ['6. Responsable', 'Use «Nombre (Rol)» si hay nombres repetidos (ej. Francisco Cáceres (Mantenimiento)), o el nombre exacto de la hoja «Responsables GMM».'],

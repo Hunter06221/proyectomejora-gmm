@@ -6,9 +6,10 @@ import { TAREA_ESTADO, avanceTareas } from '../../lib/capex';
 import { Badge, fmtDate } from '../../lib/ui';
 import type { CapexProject, CapexTask, CapexTaskEstado } from '../../lib/types';
 import { esMantencion } from '../../lib/roles';
+import { hoyLocalIso } from '../../lib/preventive';
 
 const ESTADOS = Object.keys(TAREA_ESTADO) as CapexTaskEstado[];
-const hoy = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const hoy = () => hoyLocalIso();
 
 /** Plan de tareas / hitos del proyecto con responsable, fechas planificada y real, estado y avance. */
 export default function CapexTasks({ p, edit }: { p: CapexProject; edit: boolean }) {

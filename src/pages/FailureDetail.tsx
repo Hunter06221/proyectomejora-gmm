@@ -1,3 +1,5 @@
+import { formatCLP, sumNum } from '../lib/format';
+import { esMantencion } from '../lib/roles';
 import { Top } from '../components/Brand';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -6,21 +8,21 @@ import { useApp } from '../lib/app';
 import { insert, isDemo, uid, update } from '../lib/db';
 import { scanInvoice } from '../lib/scanInvoice';
 import { notifyEvent } from '../lib/push';
-import { fmtDate, FAIL_STATUS, FailBadge, KindBadge, SevBadge, assetLabel, fmt, hrs } from '../lib/ui';
+import { STATUS as SOLPED_STATUS } from '../lib/compras';
+import { Badge, fmtDate, FAIL_STATUS, FailBadge, KindBadge, SevBadge, assetLabel, fmt, hrs } from '../lib/ui';
 import { downtimeHours } from '../lib/kpi';
 import { makeSchedOf, responseHours } from '../lib/schedule';
 import { failureExtraFields } from '../config/failureFields';
 import FailureEdit from '../components/FailureEdit';
-import FailureInventory from '../components/FailureInventory';
-import { movimientos } from '../lib/inventoryDb';
-import { lineasDeFalla, repuestosEditables } from '../lib/inventory';
 import PhotoAttach from '../components/PhotoAttach';
 import VoiceField from '../components/VoiceField';
 import { uploadCommentPhotos } from '../lib/photos';
 import { deleteFailure, deletionImpact } from '../lib/failureAdmin';
+import FailureInventory from '../components/FailureInventory';
+import { repuestosEditables } from '../lib/inventory';
+import { fallaTieneRepuestos } from '../lib/inventoryDb';
 import { allowedTransitions, changeStatus, isAreaOwner } from '../lib/workflow';
 import type { FailureStatus } from '../lib/types';
-import { esGestor, esMantencion } from '../lib/roles';
 
 export default function FailureDetail() {
   const { id } = useParams();
@@ -52,19 +54,19 @@ export default function FailureDetail() {
   const costs = data.cost_docs.filter((c) => c.failure_id === f.id);
   const who = (pid: string) => data.profiles.find((p) => p.id === pid)?.nombre ?? '—';
   const isMant = can('mantenimiento');
-  const isAdmin = esGestor(me?.rol); // administradores y Planificador: borrar, reabrir y corregir
+  const isAdmin = esMantencion(me?.rol);
   const remove = async () => {
-    const rep = lineasDeFalla(await movimientos({ failure_id: f.id }).catch(() => [])).consumos.length;
-    const i = deletionImpact(f, data, rep);
-    const parts = [i.comentarios && `${i.comentarios} comentario(s) del historial (se borran)`, i.archivos && `${i.archivos} foto(s)/video(s) (se borran)`, i.costos && `${i.costos} documento(s) de costo (se conservan, sin vínculo a esta falla)`, i.ordenes && `${i.ordenes} orden(es) de trabajo (se conservan, sin vínculo)`, i.repuestos && `${i.repuestos} repuesto(s)/insumo(s) usado(s) (vuelven al inventario)`].filter(Boolean);
+    const i = deletionImpact(f, data);
+    const parts = [i.comentarios && `${i.comentarios} comentario(s) del historial (se borran)`, i.archivos && `${i.archivos} foto(s)/video(s) (se borran)`, i.costos && `${i.costos} documento(s) de costo (se conservan, sin vínculo a esta falla)`, i.ordenes && `${i.ordenes} orden(es) de trabajo (se conservan, sin vínculo)`].filter(Boolean);
+    if (await fallaTieneRepuestos(f.id)) { setDelErr('No se puede eliminar esta falla porque tiene repuestos o herramientas registrados en el inventario. El historial del kardex se conserva.'); return; }
     if (!window.confirm(`¿Eliminar definitivamente #${f.numero} · ${assetLabel(asset)}?\n\n${parts.length ? parts.join('\n') : 'No tiene comentarios, archivos ni costos asociados.'}\n\nEsta acción no se puede deshacer.`)) return;
     setDelBusy(true); setDelErr('');
     try { await deleteFailure(f, data); await reload(); nav('/fallas'); }
     catch (e) { setDelErr(e instanceof Error ? e.message : 'No se pudo eliminar.'); setDelBusy(false); }
   };
 
-  const next = allowedTransitions(f, me, data.assets, data.assignments);
-  const owner = isAreaOwner(me, f.asset_id, data.assets, data.assignments);
+  const next = allowedTransitions(f, me, data.assets, data.assignments, data.areas);
+  const owner = isAreaOwner(me, f.asset_id, data.assets, data.assignments, data.areas);
   const send = async () => {
     if (!txt.trim() && !st && !shots.length) return;
     setErr(''); setSending(true);
@@ -145,10 +147,18 @@ export default function FailureDetail() {
         </div>
       </div>
 
-      <div className="card" style={{ marginTop: 16 }}><h2>Costos asociados · ${costs.reduce((s, c) => s + c.monto, 0).toLocaleString('es-CL')}</h2>
+      {(isMant || data.solpeds.some((x) => x.failure_id === f.id)) && <div className="card" style={{ marginTop: 16 }}><h2>Compras de esta falla (SOLPED)</h2>
+        {data.solpeds.filter((x) => x.failure_id === f.id).map((x) => <p key={x.id} style={{ margin: '6px 0' }}><Link to={`/compras/${x.id}`}>SOLPED #{x.numero} · {x.titulo}</Link> <Badge t={SOLPED_STATUS[x.estado].label} c={SOLPED_STATUS[x.estado].badge} /></p>)}
+        {!data.solpeds.some((x) => x.failure_id === f.id) && <p className="muted">Aún no hay solicitudes de compra para esta falla.</p>}
+        {isMant && <Link className="btn sec sm" to={`/compras/nueva?falla=${f.id}`}>Solicitar compra de repuestos, servicios o insumos</Link>}
+      </div>}
+
+      <FailureInventory f={f} canEdit={repuestosEditables(f.estado, me?.rol)} cerrada={me?.rol === 'mantenimiento' && (f.estado === 'resuelto' || f.estado === 'cerrado')} />
+
+      <div className="card" style={{ marginTop: 16 }}><h2>Costos asociados · {formatCLP(sumNum(costs, (c) => c.monto))}</h2>
         {!!costs.length && <table className="stack labeled"><thead><tr><th>Tipo</th><th>N° documento</th><th>Proveedor</th><th>Fecha de compra</th><th>Llegada estimada</th><th style={{ textAlign: 'right' }}>Monto</th></tr></thead><tbody>{costs.map((c) => <tr key={c.id}><td data-label="Tipo" style={{ textTransform: 'capitalize' }}>{c.tipo}</td><td data-label="N° documento">{c.numero || '—'}</td><td data-label="Proveedor">{c.proveedor || '—'}</td><td data-label="Fecha de compra">{fmtDate(c.fecha)}</td><td data-label="Llegada estimada">{c.tipo !== 'compra' ? 'No aplica' : isMant
             ? <input type="date" aria-label={`Llegada estimada de la compra ${c.numero}`} min={c.fecha} defaultValue={c.fecha_llegada ?? ''} key={c.fecha_llegada ?? ''} style={{ minWidth: 140 }} onChange={async (e) => { if (e.target.value && e.target.value >= c.fecha) { await update('cost_docs', c.id, { fecha_llegada: e.target.value }); await reload(); } }} />
-            : fmtDate(c.fecha_llegada)}</td><td data-label="Monto" style={{ textAlign: 'right' }}>${c.monto.toLocaleString('es-CL')}</td></tr>)}</tbody></table>}
+            : fmtDate(c.fecha_llegada)}</td><td data-label="Monto" style={{ textAlign: 'right' }}>{formatCLP(c.monto)}</td></tr>)}</tbody></table>}
         {!costs.length && <p className="muted">Aún sin costos registrados.</p>}
         {isMant && <div className="form" style={{ marginTop: 12 }}>
           {!isDemo && <div className="row">
@@ -171,8 +181,6 @@ export default function FailureDetail() {
           <div className="row"><button className="btn sec" onClick={addCost}>Agregar costo</button></div>
         </div>}
       </div>
-
-      <FailureInventory f={f} canEdit={repuestosEditables(f.estado, me?.rol)} cerrada={isMant && !repuestosEditables(f.estado, me?.rol)} />
     </div>
   );
 }

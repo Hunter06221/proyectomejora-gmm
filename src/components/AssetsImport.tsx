@@ -18,6 +18,7 @@ export default function AssetsImport({ onClose }: { onClose: () => void }) {
 
   const leer = async (f?: File | null) => {
     if (!f) return;
+    if (!permitido) { setErr('No tienes permiso para importar activos.'); return; }
     setErr(''); setMsg(''); setPlan(null); setBusy(true); setFile(f.name);
     try {
       const XLSX = await import('xlsx');
@@ -52,10 +53,12 @@ export default function AssetsImport({ onClose }: { onClose: () => void }) {
     } finally { setBusy(false); }
   };
 
+  if (!permitido) return null;
+
   return (
     <div className="card form" style={{ marginBottom: 16 }}>
       <div className="row"><h2>Importar activos desde Excel</h2><div className="sp" /><button className="btn ghost sm" onClick={onClose}>Cerrar</button></div>
-      <p className="muted" style={{ margin: 0 }}>Usa el listado exportado desde la app (hoja Activos). Antes de guardar verás una vista previa. La importación nunca borra activos y las celdas vacías no borran datos existentes. Un activo nuevo se agrega con su fila y el Enlace QR vacío; después de importar, vuelve a exportar para obtener su enlace y QR.</p>
+      <p className="muted" style={{ margin: 0 }}>Usa el listado exportado desde la app (hoja Activos). Antes de guardar verás una vista previa. La importación nunca borra activos y las celdas vacías no borran datos existentes. Un activo nuevo se agrega con su fila y el Enlace QR vacío (indicando una subárea concreta); después de importar, vuelve a exportar para obtener su enlace y QR.</p>
       <div className="row">
         <button className="btn sec" disabled={busy} onClick={() => input.current?.click()}>{busy ? <Loader2 size={16} className="spin" /> : <FileSpreadsheet size={16} />}Elegir archivo .xlsx</button>
         {file && <span className="muted">{file}</span>}

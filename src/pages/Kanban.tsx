@@ -3,11 +3,12 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { useApp } from '../lib/app';
+import { esMantencion } from '../lib/roles';
 import PhotoAttach from '../components/PhotoAttach';
 import { FAIL_STATUS, KindBadge, SevBadge, assetLabel, fmt } from '../lib/ui';
 import { STATUS_FLOW, allowedTransitions, changeStatus, isMantenimiento } from '../lib/workflow';
 import type { Failure, FailureStatus } from '../lib/types';
-import { esMantencion } from '../lib/roles';
+import { areaAndDescendants, areaOptions, areaLabel } from '../lib/areas';
 
 /** Tablero Kanban del flujo de fallas y hallazgos. Mover una tarjeta pide un comentario opcional. */
 export default function Kanban() {
@@ -22,9 +23,9 @@ export default function Kanban() {
   const areaOf = (f: Failure) => assetOf(f)?.area_id ?? '';
   const who = (id: string | null) => data.profiles.find((p) => p.id === id)?.nombre;
   const cards = useMemo(() => data.failures
-    .filter((f) => (!kind || (f.tipo ?? 'falla') === kind) && (!area || areaOf(f) === area) && (!mine || f.encargado_id === me?.id || f.reportado_por === me?.id))
+    .filter((f) => (!kind || (f.tipo ?? 'falla') === kind) && (!area || areaAndDescendants(area, data.areas).has(areaOf(f))) && (!mine || f.encargado_id === me?.id || f.reportado_por === me?.id))
     .sort((a, b) => b.creado.localeCompare(a.creado)), [data, kind, area, mine, me]); // eslint-disable-line react-hooks/exhaustive-deps
-  const next = (f: Failure) => allowedTransitions(f, me, data.assets, data.assignments);
+  const next = (f: Failure) => allowedTransitions(f, me, data.assets, data.assignments, data.areas);
   const mantList = data.profiles.filter((p) => esMantencion(p.rol));
 
   const ask = (f: Failure, to: FailureStatus) => { setMove({ f, to }); setComment(''); setSol(f.nota_solucion ?? ''); setShots([]); setEnc(f.encargado_id ?? ''); setErr(''); };
@@ -46,7 +47,7 @@ export default function Kanban() {
       <Top><h1>Tablero de fallas y hallazgos</h1>{can('supervisor', 'mantenimiento') && <Link className="btn accent" to="/fallas/nueva"><Plus size={16} />Reportar falla/hallazgo</Link>}</Top>
       <div className="card row" style={{ marginBottom: 16 }}>
         <select style={{ maxWidth: 170 }} value={kind} onChange={(e) => setKind(e.target.value)}><option value="">Fallas y hallazgos</option><option value="falla">Solo fallas</option><option value="hallazgo">Solo hallazgos</option></select>
-        <select style={{ maxWidth: 220 }} value={area} onChange={(e) => setArea(e.target.value)}><option value="">Todas las áreas</option>{data.areas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}</select>
+        <select style={{ maxWidth: 220 }} value={area} onChange={(e) => setArea(e.target.value)}><option value="">Todas las áreas</option>{areaOptions(data.areas).map((o) => <option key={o.area.id} value={o.area.id}>{areaLabel(o)}</option>)}</select>
         <label className="row"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />Solo mis casos</label>
       </div>
       {err && !move && <div className="alert red" style={{ marginBottom: 12 }}>{err}</div>}

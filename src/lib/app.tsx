@@ -1,12 +1,11 @@
+import { puedeRol } from './roles';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { isDemo, list, supabase, uid } from './db';
 import { LIVE_TABLES, MIN_REFRESH_MS, REFRESH_EVERY_MS, debeRefrescar } from './refresh';
 import type { Profile, Tables, TableName } from './types';
-import { puedeRol } from './roles';
 
 type Data = { [K in TableName]: Tables[K][] };
-const empty: Data = { profiles: [], areas: [], assets: [], assignments: [], failures: [], feedback: [], plans: [], work_orders: [], work_order_comments: [], preventive_interventions: [], cost_docs: [], inventory_items: [], inventory_movements: [],
-  capex_projects: [], capex_tasks: [], capex_resources: [], capex_docs: [], capex_photos: [], capex_notes: [] };
+const empty: Data = { profiles: [], areas: [], assets: [], assignments: [], failures: [], feedback: [], plans: [], work_orders: [], cost_docs: [], solpeds: [], inventory_items: [], inventory_movements: [], work_order_comments: [], preventive_interventions: [], capex_projects: [], capex_tasks: [], capex_resources: [], capex_docs: [], capex_photos: [], capex_notes: [] };
 /** Tablas que se cargan completas. Los movimientos del inventario (kardex) crecen sin límite: se leen al abrir un ítem o una falla (useMovimientos). */
 const NAMES = (Object.keys(empty) as TableName[]).filter((n) => n !== 'inventory_movements');
 
@@ -41,7 +40,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const profiles = await list('profiles');
     const p = profiles.find((x) => x.email.toLowerCase() === email.toLowerCase());
     // Sin auto-registro: si el correo no tiene perfil, no hay acceso.
-    if (!p) { await supabase.auth.signOut(); return setMe(null); }
+    if (!p) { await supabase.auth.signOut({ scope: 'local' }); return setMe(null); }
     setMe(p);
   }, []);
 
@@ -112,7 +111,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const signOut = async () => {
     // El dispositivo sigue asociado a la cuenta: así los avisos llegan aunque se cierre la sesión o la App.
     // Si otra persona ingresa en este dispositivo, syncPush lo reasocia a su cuenta.
-    if (isDemo) localStorage.removeItem('gmm-demo-user'); else await supabase!.auth.signOut();
+    if (isDemo) localStorage.removeItem('gmm-demo-user'); else await supabase!.auth.signOut({ scope: 'local' });
     setMe(null);
   };
   const can = (...roles: Profile['rol'][]) => puedeRol(me?.rol, ...roles);

@@ -2,13 +2,14 @@ import { useRef, useState } from 'react';
 import { Paperclip, Trash2 } from 'lucide-react';
 import { useApp } from '../../lib/app';
 import { insert, remove, uid } from '../../lib/db';
-import { DOC_TIPO, clp } from '../../lib/capex';
+import { DOC_TIPO, clp, parseMonto } from '../../lib/capex';
+import { hoyLocalIso } from '../../lib/preventive';
 import { borrarArchivoDoc, enlaceDocCapex, subirDocCapex } from '../../lib/capexDb';
 import { Badge, fmtDate } from '../../lib/ui';
 import type { CapexDocTipo, CapexProject } from '../../lib/types';
 
 const TIPOS = Object.keys(DOC_TIPO) as CapexDocTipo[];
-const hoy = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const hoy = () => hoyLocalIso();
 const COLOR: Record<CapexDocTipo, string> = { cotizacion: 'info', orden_compra: 'warn', factura: 'ok', gasto: 'ok' };
 
 /** Documentos CAPEX (cotización, orden de compra, factura, gasto) con archivo adjunto. Independientes de los costos de fallas (OPEX). */
@@ -20,7 +21,7 @@ export default function CapexDocs({ p, edit }: { p: CapexProject; edit: boolean 
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const add = async () => {
     setErr('');
-    const m = Number(d.monto.replace(/\./g, '').replace(',', '.'));
+    const m = parseMonto(d.monto) ?? NaN;
     if (!d.monto.trim() || Number.isNaN(m) || m < 0) return setErr('Indica el monto.');
     if (!d.fecha) return setErr('Indica la fecha del documento.');
     setBusy(true);

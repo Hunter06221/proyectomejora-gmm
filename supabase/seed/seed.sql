@@ -14,8 +14,11 @@ insert into areas (id, nombre) values
   ('area-pulido', 'Pulido'),
   ('area-pvc', 'PVC'),
   ('area-sunflex', 'SunFlex'),
-  ('area-termopanel', 'Termopanel')
+  ('area-termopanel', 'Termopanel'),
+  ('area-cristales', 'Cristales')
 on conflict (id) do nothing;
+
+update areas set parent_id = 'area-cristales' where id in ('area-corte', 'area-pulido', 'area-destaje', 'area-impresion', 'area-horno');
 
 insert into profiles (id, nombre, email, rol) values
   (gen_random_uuid(), 'Julio Bustos', 'julio-bustos@glasstech.cl', 'supervisor'),

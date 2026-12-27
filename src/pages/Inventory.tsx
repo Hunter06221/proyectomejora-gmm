@@ -1,11 +1,11 @@
 import { Top } from '../components/Brand';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Download, FileSpreadsheet, Plus, SlidersHorizontal } from 'lucide-react';
+import { Download, FileSpreadsheet, Plus, ShoppingCart, SlidersHorizontal } from 'lucide-react';
 import { useApp } from '../lib/app';
 import { inventoryMissing } from '../lib/db';
-import { INV_TIPOS, LUGARES, SEMAFORO, hojaLevantamiento, semaforo, ubicacion, type Semaforo } from '../lib/inventory';
-import { descargarExcel } from '../lib/inventoryDb';
+import { INV_TIPOS, LUGARES, SEMAFORO, enlaceReposicion, hojaLevantamiento, semaforo, stockBajo, ubicacion, type Semaforo } from '../lib/inventory';
+import { descargarExcel } from '../lib/inventoryExcel';
 import { Badge } from '../lib/ui';
 import InventoryImport from '../components/InventoryImport';
 import InventoryItemForm, { blankItem } from '../components/InventoryItemForm';
@@ -60,7 +60,7 @@ export default function Inventory() {
           </>}
         </div>
       </Top>
-      {inventoryMissing && <div className="alert" style={{ marginBottom: 16 }}>El inventario aún no está habilitado en la base de datos: falta aplicar la migración <b>0012_inventario.sql</b> en Supabase.</div>}
+      {inventoryMissing && <div className="alert" style={{ marginBottom: 16 }}>El inventario aún no está habilitado en la base de datos: falta aplicar la migración <b>0017_inventario.sql</b> en Supabase.</div>}
       <div className="grid g4" style={{ marginBottom: 16 }}>
         <div className="card kpi"><div className="v">{items.length}</div><div className="l">Ítems registrados</div></div>
         {SEMS.map((s) => <button key={s} type="button" className={`card kpi kpi-btn${sem === s ? ' on' : ''}`} aria-pressed={sem === s} onClick={() => setSem(sem === s ? '' : s)}>
@@ -93,7 +93,10 @@ export default function Inventory() {
             <td data-label="Ubicación">{ubicacion(i)}</td>
             <td data-label="Stock" style={{ textAlign: 'right' }}>{num(i.stock)} {i.unidad}</td>
             <td data-label="Semáforo"><SemaforoBadge i={i} /></td>
-            <td>{isMant && <button className="btn ghost sm" onClick={() => { setEdit(i); setImp(false); }}>Editar</button>}</td>
+            <td><div className="row" style={{ flexWrap: 'nowrap', justifyContent: 'flex-end' }}>
+              {isMant && stockBajo(i) && <Link className="btn sec sm" to={enlaceReposicion(i.id)} title="Abre una SOLPED de abastecimiento de stock con este ítem precargado"><ShoppingCart size={14} />Solicitar reposición</Link>}
+              {isMant && <button className="btn ghost sm" onClick={() => { setEdit(i); setImp(false); }}>Editar</button>}
+            </div></td>
           </tr>)}
           {!shown.length && <tr><td className="muted" colSpan={7}>{items.length ? 'Ningún ítem coincide con los filtros.' : 'Aún no hay ítems. Carga el Excel de levantamiento o crea un ítem.'}</td></tr>}
         </tbody></table>

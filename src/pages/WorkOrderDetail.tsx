@@ -3,19 +3,22 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Camera, CheckCircle2, FileText, Loader2, PauseCircle, Play, RotateCcw, Trash2, Video, X } from 'lucide-react';
 import { Top } from '../components/Brand';
 import PhotoAttach from '../components/PhotoAttach';
-import VideoCapture, { MAX_VIDEO_SECONDS } from '../components/VideoCapture';
 import VoiceField from '../components/VoiceField';
+import VideoCapture, { MAX_VIDEO_SECONDS } from '../components/VideoCapture';
 import WorkOrderInventory from '../components/WorkOrderInventory';
 import { useApp } from '../lib/app';
 import { insert, isDemo, remove, uid, update } from '../lib/db';
+import { cambiarEstadoOt, completarOt } from '../lib/preventiveDb';
+import { archivarInformeOt, descargarInformeOt, fechaHoraChile, numeroOt } from '../lib/workOrderPdf';
+import { esMantencion } from '../lib/roles';
+import { formatCLP, sumNum } from '../lib/format';
+import { Download, RefreshCw } from 'lucide-react';
 import { syncPreventiveAlerts } from '../lib/inbox';
 import { repuestosOtEditables } from '../lib/inventory';
 import { uploadWorkOrderCommentPhotos, uploadWorkOrderCommentVideos } from '../lib/photos';
 import {
-  calcularProximaFecha,
   etiquetaPerfil,
   frecuenciaLabel,
-  hoyLocalIso,
   inferirFrecuencia,
   nombreResponsable,
   otEditable,
@@ -41,6 +44,9 @@ export default function WorkOrderDetail() {
 
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [pdfMsg, setPdfMsg] = useState('');
+  const [pdfErr, setPdfErr] = useState('');
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   // Transición a En espera
   const [waitingForm, setWaitingForm] = useState(false);
@@ -98,6 +104,8 @@ export default function WorkOrderDetail() {
 
   const isMant = can('mantenimiento');
   const editable = otEditable(wo.estado, me?.rol);
+  // Decisión 5: Mantenimiento también agrega o edita costos de una OT ya completada.
+  const costosEditables = isMant;
   const repEditable = repuestosOtEditables(wo.estado, me?.rol);
   const who = (pid: string | null | undefined) => nombreResponsable(pid, data.profiles);
 
@@ -115,20 +123,7 @@ export default function WorkOrderDetail() {
   const iniciar = async () => {
     setErr(''); setBusy(true);
     try {
-      const nowIso = new Date().toISOString();
-      await update('work_orders', wo.id, { estado: 'en_curso', inicio: wo.inicio ?? nowIso });
-      if (me) {
-        await insert('work_order_comments', {
-          id: uid(),
-          work_order_id: wo.id,
-          autor: me.id,
-          comentario: 'Orden iniciada.',
-          estado: 'en_curso',
-          fotos: [],
-          videos: [],
-          creado: nowIso,
-        });
-      }
+      await cambiarEstadoOt(wo, 'en_curso', 'Orden iniciada.', me?.id ?? null);
       await reloadTables(['work_orders', 'work_order_comments']);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'No se pudo iniciar la orden.');
@@ -141,25 +136,8 @@ export default function WorkOrderDetail() {
     if (!motivoEspera.trim()) return setErr('Indica el motivo por el cual la orden pasa a espera.');
     setErr(''); setBusy(true);
     try {
-      const nowIso = new Date().toISOString();
       const motivo = motivoEspera.trim();
-      await update('work_orders', wo.id, {
-        estado: 'en_espera',
-        motivo_espera: motivo,
-        espera_desde: nowIso,
-      });
-      if (me) {
-        await insert('work_order_comments', {
-          id: uid(),
-          work_order_id: wo.id,
-          autor: me.id,
-          comentario: `Orden puesta en espera: ${motivo}`,
-          estado: 'en_espera',
-          fotos: [],
-          videos: [],
-          creado: nowIso,
-        });
-      }
+      await cambiarEstadoOt(wo, 'en_espera', `Orden puesta en espera: ${motivo}`, me?.id ?? null, motivo);
       await reloadTables(['work_orders', 'work_order_comments']);
       setWaitingForm(false);
       setMotivoEspera('');
@@ -173,23 +151,7 @@ export default function WorkOrderDetail() {
   const retomar = async () => {
     setErr(''); setBusy(true);
     try {
-      const nowIso = new Date().toISOString();
-      await update('work_orders', wo.id, {
-        estado: 'en_curso',
-        espera_desde: null,
-      });
-      if (me) {
-        await insert('work_order_comments', {
-          id: uid(),
-          work_order_id: wo.id,
-          autor: me.id,
-          comentario: 'Ejecución retomada (sale de espera).',
-          estado: 'en_curso',
-          fotos: [],
-          videos: [],
-          creado: nowIso,
-        });
-      }
+      await cambiarEstadoOt(wo, 'en_curso', 'Ejecución retomada (sale de espera).', me?.id ?? null);
       await reloadTables(['work_orders', 'work_order_comments']);
       void syncPreventiveAlerts();
     } catch (e) {
@@ -203,43 +165,51 @@ export default function WorkOrderDetail() {
     if (wo.tipo === 'preventivo' && !resultado.trim()) {
       return setErr('Describe brevemente la actividad realizada antes de completar la orden.');
     }
-    setErr(''); setBusy(true);
+    setErr(''); setBusy(true); setPdfMsg(''); setPdfErr('');
     try {
-      const nowIso = new Date().toISOString();
-      await update('work_orders', wo.id, {
-        estado: 'completada',
-        fin: nowIso,
-        completado_por: completadoPor || me?.id || wo.asignado_a || null,
-        resultado: resultado.trim(),
-        espera_desde: null,
-      });
-      if (wo.plan_id && plan) {
-        const freq = inferirFrecuencia(plan);
-        if (freq !== 'imprevistos') {
-          const nuevaProxima = calcularProximaFecha(hoyLocalIso(new Date(nowIso)), freq);
-          await update('plans', plan.id, { proxima_fecha: nuevaProxima });
-        }
-      }
-      if (me) {
-        await insert('work_order_comments', {
-          id: uid(),
-          work_order_id: wo.id,
-          autor: me.id,
-          comentario: resultado.trim() || 'Orden completada.',
-          estado: 'completada',
-          fotos: [],
-          videos: [],
-          creado: nowIso,
-        });
-      }
+      await completarOt(wo, completadoPor || me?.id || wo.asignado_a || null, resultado.trim() || 'Orden completada.', me?.id ?? null);
+      // El cierre ya quedó guardado: si el PDF falla, no se revierte.
       await reloadTables(['work_orders', 'plans', 'work_order_comments']);
       void syncPreventiveAlerts();
       setCompleting(false);
       setResultado('');
+      if (wo.tipo === 'preventivo') {
+        setPdfBusy(true);
+        const r = await archivarInformeOt(wo.id);
+        setPdfBusy(false);
+        if (r.ok) setPdfMsg('Informe PDF generado y archivado.');
+        else setPdfErr(`La OT quedó completada, pero el informe PDF no se pudo archivar (${r.error ?? 'sin detalle'}). Usa «Generar / Descargar PDF».`);
+        await reloadTables(['work_orders']);
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'No se pudo completar la orden.');
     } finally {
-      setBusy(false);
+      setBusy(false); setPdfBusy(false);
+    }
+  };
+
+  const descargarPdf = async () => {
+    setPdfBusy(true); setPdfErr(''); setPdfMsg('');
+    try {
+      const r = await descargarInformeOt(wo, esMantencion(me?.rol));
+      setPdfMsg(r.origen === 'archivado' ? 'Informe PDF descargado desde el archivo.' : r.archivado ? 'Informe PDF generado, archivado y descargado.' : 'Informe PDF generado al momento y descargado (no quedó archivado).');
+      await reloadTables(['work_orders']);
+    } catch (e) {
+      setPdfErr(e instanceof Error ? e.message : 'No se pudo descargar el informe PDF.');
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const regenerarPdf = async () => {
+    setPdfBusy(true); setPdfErr(''); setPdfMsg('');
+    try {
+      const r = await archivarInformeOt(wo.id);
+      if (r.ok) setPdfMsg('Informe PDF regenerado y archivado con los datos actuales.');
+      else setPdfErr(`No se pudo regenerar el informe PDF (${r.error ?? 'sin detalle'}).`);
+      await reloadTables(['work_orders']);
+    } finally {
+      setPdfBusy(false);
     }
   };
 
@@ -357,6 +327,29 @@ export default function WorkOrderDetail() {
 
       {err && <div className="alert red">{err}</div>}
 
+      {wo.estado === 'completada' && wo.tipo === 'preventivo' && (
+        <div className="card">
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <h2 style={{ margin: 0 }}>Informe PDF de la OT</h2>
+            <div className="sp" />
+            <button type="button" className="btn sm" disabled={pdfBusy} onClick={() => void descargarPdf()}>
+              <Download size={15} />{pdfBusy ? 'Preparando…' : wo.informe_pdf_path ? 'Descargar informe PDF' : 'Generar / Descargar PDF'}
+            </button>
+            {isMant && (
+              <button type="button" className="btn ghost sm" disabled={pdfBusy} onClick={() => void regenerarPdf()}>
+                <RefreshCw size={15} />Regenerar PDF
+              </button>
+            )}
+          </div>
+          <p className="muted" style={{ margin: '6px 0 0' }}>
+            {numeroOt(wo.id)} · {wo.informe_pdf_path ? `Archivado el ${fechaHoraChile(wo.informe_pdf_generado)} (hora de Chile).` : 'Aún no hay un informe archivado; al descargarlo se genera con los datos actuales.'}
+            {isMant && ' Si después del cierre se agregaron costos, comentarios o repuestos, usa «Regenerar PDF».'}
+          </p>
+          {pdfMsg && <div className="alert ok" style={{ marginTop: 8 }}>{pdfMsg}</div>}
+          {pdfErr && <div className="alert red" style={{ marginTop: 8 }}>{pdfErr}</div>}
+        </div>
+      )}
+
       {/* Banner destacado si está en espera */}
       {wo.estado === 'en_espera' && (
         <div className="card" style={{ borderLeft: '4px solid var(--sky-700, #0369a1)', background: 'var(--sky-100, #e0f2fe)' }}>
@@ -463,14 +456,7 @@ export default function WorkOrderDetail() {
         {waitingForm && wo.estado === 'en_curso' && (
           <div className="card form" style={{ marginTop: 14, background: 'var(--surface-alt)' }}>
             <h3 style={{ marginTop: 0 }}>Poner orden en espera</h3>
-            <VoiceField
-              label="Motivo de espera"
-              required
-              rows={2}
-              value={motivoEspera}
-              placeholder="Ej.: Esperando compra de rodamiento crítico o fabricación de pieza…"
-              onChange={setMotivoEspera}
-            />
+            <VoiceField label="Motivo de espera" required rows={2} value={motivoEspera} placeholder="Ej.: Esperando compra de rodamiento crítico o fabricación de pieza…" onChange={setMotivoEspera} />
             <div className="row">
               <button type="button" className="btn sec sm" disabled={busy} onClick={() => void confirmarEspera()}>
                 {busy ? 'Guardando…' : 'Confirmar espera'}
@@ -496,14 +482,7 @@ export default function WorkOrderDetail() {
                 </select>
               </label>
             </div>
-            <VoiceField
-              label="Descripción de lo realizado"
-              required={wo.tipo === 'preventivo'}
-              rows={3}
-              value={resultado}
-              placeholder="Detalla lo ejecutado, mediciones, ajustes o hallazgos durante el trabajo…"
-              onChange={setResultado}
-            />
+            <VoiceField label="Descripción de lo realizado" required={wo.tipo === 'preventivo'} rows={3} value={resultado} placeholder="Detalla lo ejecutado, mediciones, ajustes o hallazgos durante el trabajo…" onChange={setResultado} />
             <div className="row">
               <button type="button" className="btn accent sm" disabled={busy} onClick={() => void confirmarCompletar()}>
                 {busy ? 'Guardando…' : 'Confirmar cierre de OT'}
@@ -550,15 +529,9 @@ export default function WorkOrderDetail() {
           <p className="muted">Sin comentarios ni evidencia adjunta aún.</p>
         )}
 
-        {editable ? (
+        {costosEditables ? (
           <div className="form" style={{ marginTop: 12 }}>
-            <VoiceField
-              label="Nuevo comentario"
-              rows={3}
-              value={commentTxt}
-              placeholder="Avances de la mantención, mediciones, observaciones o estado del repuesto…"
-              onChange={setCommentTxt}
-            />
+            <VoiceField label="Nuevo comentario" rows={3} value={commentTxt} placeholder="Avances de la mantención, mediciones, observaciones o estado del repuesto…" onChange={setCommentTxt} />
             <PhotoAttach value={shots} onChange={setShots} />
             <div>
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -637,7 +610,7 @@ export default function WorkOrderDetail() {
 
       {/* Costos asociados (compras de repuestos externos / genéricos, gastos, facturas) */}
       <div className="card">
-        <h2>Costos asociados · ${costs.reduce((s, c) => s + c.monto, 0).toLocaleString('es-CL')}</h2>
+        <h2>Costos asociados · {formatCLP(sumNum(costs, (c) => c.monto))}</h2>
         {!!costs.length ? (
           <table className="stack labeled">
             <thead>
@@ -648,7 +621,7 @@ export default function WorkOrderDetail() {
                 <th>Fecha de compra</th>
                 <th>Llegada estimada</th>
                 <th style={{ textAlign: 'right' }}>Monto</th>
-                {editable && <th />}
+                {costosEditables && <th />}
               </tr>
             </thead>
             <tbody>
@@ -659,7 +632,7 @@ export default function WorkOrderDetail() {
                   <td data-label="Proveedor">{c.proveedor || '—'}</td>
                   <td data-label="Fecha de compra">{fmtDate(c.fecha)}</td>
                   <td data-label="Llegada estimada">
-                    {c.tipo !== 'compra' ? 'No aplica' : editable ? (
+                    {c.tipo !== 'compra' ? 'No aplica' : costosEditables ? (
                       <input
                         type="date"
                         aria-label={`Llegada estimada de la compra ${c.numero}`}
@@ -676,8 +649,8 @@ export default function WorkOrderDetail() {
                       />
                     ) : fmtDate(c.fecha_llegada)}
                   </td>
-                  <td data-label="Monto" style={{ textAlign: 'right' }}>${c.monto.toLocaleString('es-CL')}</td>
-                  {editable && (
+                  <td data-label="Monto" style={{ textAlign: 'right' }}>{formatCLP(c.monto)}</td>
+                  {costosEditables && (
                     <td>
                       <button
                         type="button"
@@ -697,7 +670,7 @@ export default function WorkOrderDetail() {
           <p className="muted">Aún sin costos registrados para esta orden.</p>
         )}
 
-        {editable ? (
+        {costosEditables ? (
           <div className="form" style={{ marginTop: 12 }}>
             {!isDemo && (
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -742,7 +715,7 @@ export default function WorkOrderDetail() {
             <div className="row"><button type="button" className="btn sec" onClick={() => void addCost()}>Agregar costo</button></div>
           </div>
         ) : (
-          isMant && <p className="muted" style={{ marginBottom: 0 }}>Orden completada: solo un gestor puede modificar sus costos.</p>
+          isMant && <p className="muted" style={{ marginBottom: 0 }}></p>
         )}
       </div>
 

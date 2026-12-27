@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  aniosDisponibles, avanceTareas, faltante, filtrarCapex, hojasCapex, nuevoActivoDesde, proyectoEnBlanco, qrPendientes, respaldoActivo, resumenCapex,
-  usoPresupuesto, validarReemplazo, valorRecursoBodega,
+  aniosDisponibles, avanceTareas, faltante, filtrarCapex, nuevoActivoDesde, proyectoEnBlanco, qrPendientes, respaldoActivo, resumenCapex,
+  usoPresupuesto, validarReemplazo, valorRecursoBodega, parseMonto, permisosCapex, puedeMarcarEtiquetado, etiquetaMovCapex, anioActualChile,
 } from './capex';
+import { hojasCapex } from './capexExcel';
 import type { Asset, CapexDoc, CapexProject, CapexResource, CapexTask, Failure } from './types';
 
 const proj = (o: Partial<CapexProject>): CapexProject => ({ ...proyectoEnBlanco(o.id ?? 'p', o.anio ?? 2027, null), titulo: 'Proyecto', ...o });
@@ -131,5 +132,58 @@ describe('exportación Excel del plan', () => {
     expect(hojas[4].filas).toHaveLength(2);
     expect(hojas[0].filas).toEqual(expect.arrayContaining([['Presupuesto proyectado', 1000], ['Ejecutado real (facturas y gastos)', 300]]));
     hojas.forEach((h) => h.anchos && expect(h.anchos.length).toBeGreaterThanOrEqual(Math.max(...h.filas.filter((f) => f.length > 2).map((f) => f.length))));
+  });
+});
+
+describe('Fase 5 · montos, área Cristales, permisos y kardex CAPEX', () => {
+  it('parseMonto interpreta montos chilenos sin confundir miles y decimales', () => {
+    expect(parseMonto('')).toBeNull();
+    expect(parseMonto('1500')).toBe(1500);
+    expect(parseMonto('1.500')).toBe(1500);
+    expect(parseMonto('1.500.000')).toBe(1500000);
+    expect(parseMonto('1.500,50')).toBe(1500.5);
+    expect(parseMonto('1500,5')).toBe(1500.5);
+    expect(parseMonto('1500.50')).toBe(1500.5);
+    expect(parseMonto('$ 2.300')).toBe(2300);
+    expect(Number.isNaN(parseMonto('abc'))).toBe(true);
+    expect(Number.isNaN(parseMonto('-5'))).toBe(true);
+  });
+
+  const areas = [
+    { id: 'cr', nombre: 'Cristales', parent_id: null }, { id: 'pu', nombre: 'Pulido', parent_id: 'cr' }, { id: 'co', nombre: 'Corte', parent_id: 'cr' },
+    { id: 'sf', nombre: 'Sunflex', parent_id: null },
+  ];
+  it('filtrar por Cristales incluye proyectos de sus subáreas y los que heredan el área del activo', () => {
+    const ps = [
+      proj({ id: 'a', area_id: 'cr' }), proj({ id: 'b', area_id: 'pu' }), proj({ id: 'c', area_id: null, asset_id: 'x' }),
+      proj({ id: 'd', area_id: 'sf' }),
+    ];
+    const f = { anio: 'todos' as const, area: 'cr', tipo: '', prioridad: '', estado: '', q: '' };
+    expect(filtrarCapex(ps, f, [{ id: 'x', tag: 'X', area_id: 'co' }], areas).map((p) => p.id).sort()).toEqual(['a', 'b', 'c']);
+    expect(filtrarCapex(ps, { ...f, area: 'pu' }, [], areas).map((p) => p.id)).toEqual(['b']);
+  });
+
+  it('permisos: gestores todo; Mantenimiento solo ejecución en proyecto activo; Supervisor solo lectura', () => {
+    const activo = { estado: 'en_ejecucion' as const }; const cerrado = { estado: 'completado' as const }; const canc = { estado: 'cancelado' as const };
+    for (const g of ['admin', 'gerencia_operaciones', 'jefe_mantencion', 'planificador']) {
+      expect(permisosCapex(g, cerrado)).toMatchObject({ proyecto: true, documentos: true, reemplazo: true, ejecucion: true, devolverCerrado: true });
+      expect(puedeMarcarEtiquetado(g)).toBe(true);
+    }
+    expect(permisosCapex('mantenimiento', activo)).toMatchObject({ proyecto: false, documentos: false, reemplazo: false, ejecucion: true, devolverCerrado: false });
+    expect(permisosCapex('mantenimiento', cerrado).ejecucion).toBe(false);
+    expect(permisosCapex('mantenimiento', canc).ejecucion).toBe(false);
+    expect(puedeMarcarEtiquetado('mantenimiento')).toBe(false);
+    for (const p of [activo, cerrado, canc]) expect(permisosCapex('supervisor', p)).toMatchObject({ proyecto: false, documentos: false, reemplazo: false, ejecucion: false, devolverCerrado: false });
+    expect(puedeMarcarEtiquetado('supervisor')).toBe(false);
+  });
+
+  it('etiqueta los movimientos CAPEX del kardex', () => {
+    expect(etiquetaMovCapex({ tipo: 'consumo' })[0]).toBe('Consumo en CAPEX');
+    expect(etiquetaMovCapex({ tipo: 'uso' })[0]).toBe('Uso en CAPEX (sin descuento)');
+    expect(etiquetaMovCapex({ tipo: 'ajuste', anula_id: 'm1' })[0]).toBe('Devuelto desde CAPEX');
+  });
+
+  it('el año en curso se calcula en hora de Chile', () => {
+    expect(anioActualChile(new Date('2027-01-01T01:30:00Z'))).toBe(2026);
   });
 });

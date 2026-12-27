@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { FileSpreadsheet, Loader2 } from 'lucide-react';
 import { useApp } from '../lib/app';
-import { insert, uid, update } from '../lib/db';
+import { uid } from '../lib/db';
+import { importarPlanes } from '../lib/preventiveDb';
 import { syncPreventiveAlerts } from '../lib/inbox';
 import { HOJA_PLANES, leerHojaPlanes, planificarPlanes, type FilaPlanImport } from '../lib/plansExcel';
 import { Badge, fmtDate } from '../lib/ui';
@@ -50,19 +51,23 @@ export default function PlansImport({ onClose }: { onClose: () => void }) {
     if (!permitido) return setErr('No tienes permiso para importar planes preventivos.');
     if (!aplicar.length) return setErr('No hay planes nuevos ni actualizados para importar.');
     setBusy(true); setErr('');
-    let creados = 0; let actualizados = 0;
     try {
-      for (const x of aplicar) {
-        if (x.accion === 'nuevo' && x.row) { await insert('plans', x.row); creados++; }
-        else if (x.accion === 'actualizado' && x.id && x.patch) { await update('plans', x.id, x.patch); actualizados++; }
-      }
+      const payload = aplicar.map((x) => {
+        const src = x.accion === 'nuevo' ? x.row! : { ...data.plans.find((p) => p.id === x.id)!, ...(x.patch ?? {}) };
+        return {
+          fila: x.fila, id: src.id, codigo: src.codigo ?? null, asset_id: src.asset_id, nombre: src.nombre, tareas: src.tareas,
+          frecuencia: src.frecuencia ?? 'mensual', proxima_fecha: src.proxima_fecha ?? null, responsable: src.responsable ?? null,
+          observaciones: src.observaciones ?? '',
+        };
+      });
+      const r = await importarPlanes(payload);
       await reloadTables(['plans']);
       void syncPreventiveAlerts();
       setPreview(null);
-      setMsg(`Importación lista: ${creados} plan(es) creado(s) y ${actualizados} actualizado(s).`);
+      setMsg(`Importación lista: ${r.creados} plan(es) creado(s) y ${r.actualizados} actualizado(s).`);
     } catch (e) {
       await reloadTables(['plans']);
-      setErr((e instanceof Error ? e.message : 'No se pudo importar.') + ` (se guardaron ${creados} creado(s) y ${actualizados} actualizado(s)).`);
+      setErr((e instanceof Error ? e.message : 'No se pudo importar.') + ' No se guardó ningún cambio (la importación es todo o nada).');
     } finally {
       setBusy(false);
     }
@@ -76,7 +81,7 @@ export default function PlansImport({ onClose }: { onClose: () => void }) {
         <button type="button" className="btn ghost sm" onClick={onClose}>Cerrar</button>
       </div>
       <p className="muted" style={{ margin: 0 }}>
-        Usa la plantilla por TAG (hoja <b>Planes</b>). Cada activo se identifica por su TAG: si el TAG no existe o está repetido en más de un activo, la fila queda marcada con error y se omite. Si indicas un <b>Código plan</b> que ya existe, se actualiza ese plan.
+        Usa la plantilla por TAG (hoja <b>Planes</b>). La importación es todo o nada: si una fila falla en la base de datos, no se guarda ningún cambio. Cada activo se identifica por su TAG: si el TAG no existe o está repetido en más de un activo, la fila queda marcada con error y se omite. Si indicas un <b>Código plan</b> que ya existe, se actualiza ese plan.
       </p>
       <div className="row">
         <button type="button" className="btn sec" disabled={busy} onClick={() => input.current?.click()}>

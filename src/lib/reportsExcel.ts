@@ -3,10 +3,17 @@ import {
   computeReportModel,
   EST_F_LABELS,
   EST_OT_LABELS,
-  T_MISION,
   type ReportInput,
   type ReportModel,
 } from './reportsData';
+
+/**
+ * Fase 6 · Libro Excel de Reportes (7 hojas: Portada, Resumen por área, Detalle por activo, Registro de fallas,
+ * Preventivo, Gráficos y «Datos gráficos» oculta) con 6 gráficos nativos OOXML. Sin hoja de confiabilidad ni R(t).
+ * Todas las fechas y horas se escriben en hora de Chile (America/Santiago), sin depender de la zona del dispositivo.
+ */
+
+export const TZ_CHILE = 'America/Santiago';
 
 const AZUL = '00324B';
 const NARANJA = 'F7841C';
@@ -16,7 +23,7 @@ const H1 = '0.0';
 const PCT = '0.0%';
 const DT = 'dd-mm-yyyy hh:mm';
 const D_ONLY = 'dd-mm-yyyy';
-const LAM_FMT = '0.0000';
+
 
 const SEM_FILL: Record<string, string> = {
   Verde: 'D9F2D9',
@@ -25,16 +32,21 @@ const SEM_FILL: Record<string, string> = {
   'Azul · En espera': 'CFE2F3',
 };
 
-const CLAS_FILL: Record<string, string> = {
-  Alta: 'F8D0D0',
-  Media: 'FFF3C4',
-  Baja: 'D9F2D9',
-};
-
-function escXml(s: string): string {
-  // Quita caracteres de control no válidos en XML 1.0
-  // eslint-disable-next-line no-control-regex
-  const clean = s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+/**
+ * Escapa texto para XML 1.0 y elimina todo carácter no permitido:
+ * válidos = #x9, #xA, #xD, #x20–#xD7FF, #xE000–#xFFFD, #x10000–#x10FFFF (se descartan controles, U+FFFE, U+FFFF
+ * y sustitutos sueltos).
+ */
+export function escXml(s: string): string {
+  let clean = '';
+  for (const ch of String(s)) {
+    const cp = ch.codePointAt(0)!;
+    const ok = cp === 0x9 || cp === 0xa || cp === 0xd
+      || (cp >= 0x20 && cp <= 0xd7ff)
+      || (cp >= 0xe000 && cp <= 0xfffd)
+      || (cp >= 0x10000 && cp <= 0x10ffff);
+    if (ok) clean += ch;
+  }
   return clean
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -58,8 +70,24 @@ function cellRef(row: number, col: number): string {
   return `${colLetter(col)}${row}`;
 }
 
-function dateToExcelSerial(d: Date): number {
-  const utcMs = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
+const chileFmt = new Intl.DateTimeFormat('en-CA', {
+  timeZone: TZ_CHILE,
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** Componentes de fecha/hora de un instante en America/Santiago. */
+export function partesChile(d: Date): { y: number; m: number; d: number; hh: number; mi: number; ss: number } {
+  const p: Record<string, string> = {};
+  for (const x of chileFmt.formatToParts(d)) p[x.type] = x.value;
+  return { y: Number(p.year), m: Number(p.month), d: Number(p.day), hh: Number(p.hour) % 24, mi: Number(p.minute), ss: Number(p.second) };
+}
+
+/** Serial de Excel con la hora de pared de Chile (America/Santiago). */
+export function dateToExcelSerial(d: Date): number {
+  const c = partesChile(d);
+  const utcMs = Date.UTC(c.y, c.m - 1, c.d, c.hh, c.mi, c.ss);
   return (utcMs - Date.UTC(1899, 11, 30)) / 86_400_000;
 }
 
@@ -75,25 +103,19 @@ function fd(iso: string): string {
 }
 
 function fmtDate(d: Date): string {
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  return `${dd}-${mm}-${d.getFullYear()}`;
+  const c = partesChile(d);
+  return `${String(c.d).padStart(2, '0')}-${String(c.m).padStart(2, '0')}-${c.y}`;
 }
 
 function fmtDateTime(d: Date): string {
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mi = String(d.getMinutes()).padStart(2, '0');
-  return `${fmtDate(d)} ${hh}:${mi}`;
+  const c = partesChile(d);
+  return `${fmtDate(d)} ${String(c.hh).padStart(2, '0')}:${String(c.mi).padStart(2, '0')}`;
 }
 
 function clpText(v: number): string {
   const n = Math.round(v);
   const abs = Math.abs(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   return (n < 0 ? '-$' : '$') + abs;
-}
-
-function coma1(v: number): string {
-  return v.toFixed(1).replace('.', ',');
 }
 
 function round1(v: number): number {
@@ -477,7 +499,7 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   const P = new SheetBuilder('Portada', { tabColor: NARANJA });
   P.setColWidths([30, 20, 18, 18, 18, 18, 18, 20]);
   P.setCell(1, 1, 'GLASSTECH S.A. · Gestión de Mantenimiento (GMM)', S_BRAND);
-  P.setCell(2, 1, 'Reporte de mantenimiento y confiabilidad', S_COVER_TITLE);
+  P.setCell(2, 1, 'Reporte de mantenimiento: detalle y gráficos', S_COVER_TITLE);
   P.setCell(3, 1, 'Generado desde la aplicación GMM · todas las áreas con filtros y gráficos.', S_COVER_SUB);
 
   const datosDesc =
@@ -490,8 +512,8 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
 
   const info: [string, string][] = [
     ['Periodo', `${fd(m.from)} al ${fd(m.to)}`],
-    ['Áreas', 'Todas. Cada tabla trae la columna Área y filtros en los encabezados para elegir una, varias o todas.'],
-    ['Generado', `${fmtDateTime(m.now)} (hora local)`],
+    ['Áreas', 'Todas las áreas del periodo, con las subáreas de Cristales por separado. Cada tabla trae las columnas Área y Área madre y filtros en los encabezados para elegir una, varias o todas.'],
+    ['Generado', `${fmtDateTime(m.now)} (hora de Chile)`],
     ['Datos', datosDesc],
     ['TAGs', tagsDesc],
   ];
@@ -536,9 +558,8 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   const contenido: [string, string][] = [
     ['Resumen por área', 'Una fila por área: activos, fallas, detenciones, horas detenidas, MTTR, MTBF, disponibilidad, respuesta, costos y repuestos.'],
     ['Detalle por activo', 'Tabla Pareto de Reportes con la columna Área: fallas, % acumulado, detención, MTTR, MTBF, respuesta, costo y repuestos.'],
-    ['Registro de fallas', 'Cada falla o hallazgo del periodo con área, TAG, tipo, severidad, estado, fechas, horas de detención, respuesta y costos.'],
+    ['Registro de fallas', 'Cada falla o hallazgo del periodo con área, área madre, TAG, tipo, severidad, estado, fecha y hora exacta de reporte, inicio y liberación de detención, inicio de solución, horas de detención y respuesta, costos y repuestos.'],
     ['Preventivo', 'Cumplimiento por área, órdenes de trabajo preventivas del periodo y estado actual de los planes con su semáforo.'],
-    ['Confiabilidad', `Introducción al análisis de confiabilidad: por área y por activo, MTBF, MTTR, disponibilidad, tasa de fallas, R(${T_MISION} h) y clasificación.`],
     ['Gráficos', 'Fallas por área, Pareto por activo, disponibilidad por área, MTBF y MTTR por área, costos por área y cumplimiento preventivo.'],
   ];
   for (const [k, v] of contenido) {
@@ -552,7 +573,7 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   P.setCell(r, 1, 'Cómo usar los filtros', S_SUB);
   r += 1;
   for (const t of [
-    'En cada tabla, pulsa la flecha del encabezado «Área» y marca las áreas que quieres ver.',
+    'En cada tabla, pulsa la flecha del encabezado «Área» y marca las áreas que quieres ver. Para ver todo Cristales, filtra «Área madre» = Cristales.',
     'Los filtros de Excel ocultan filas, pero no recalculan totales, % acumulado ni gráficos: esos valores corresponden siempre a todas las áreas.',
     'Los gráficos están solo en este Excel; la pantalla de Reportes de la app no cambia.',
   ]) {
@@ -593,7 +614,7 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
       .join('; ');
     notas.push(`Documentos de costo del periodo sin falla ni OT asociada, que Reportes no suma: ${listTxt}.`);
   }
-  notas.push('Las definiciones de cada indicador de confiabilidad y cuándo un dato no es confiable están al final de la hoja Confiabilidad.');
+  notas.push('Las fechas y horas de este libro están en hora de Chile (America/Santiago). El «Registro de fallas» conserva las marcas de tiempo exactas de cada evento como base para futuros análisis.');
 
   for (const t of notas) {
     P.setCell(r, 1, `• ${t}`, S_NOTE_WRAP);
@@ -607,18 +628,18 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   const S = new SheetBuilder('Resumen por área');
   titleBlock(S, 'Resumen por área', `Periodo ${fd(m.from)} a ${fd(m.to)} · todas las áreas · horas hábiles`);
   const colsS = [
-    'Área', 'Activos', 'Activos con registros', 'Fallas y hallazgos', 'Fallas con detención',
+    'Área', 'Área madre', 'Activos', 'Activos con registros', 'Fallas y hallazgos', 'Fallas con detención',
     'Horas detenidas (h hábiles)', 'MTTR (h hábiles)', 'MTBF (h hábiles)', 'Disponibilidad',
     'Respuesta Mantención (h hábiles)', 'Costo fallas + OT (CLP)', 'Repuestos consumidos (CLP)',
     'Equipos con MTBF calculable',
   ];
-  const fmS: (string | undefined)[] = [undefined, '0', '0', '0', '0', H1, H1, H1, PCT, H1, CLP, CLP, '0'];
+  const fmS: (string | undefined)[] = [undefined, undefined, '0', '0', '0', '0', H1, H1, H1, PCT, H1, CLP, CLP, '0'];
   const hrS = 4;
   headerRow(S, hrS, colsS);
   r = hrS + 1;
   for (const a of m.areaRows) {
     const vals: CellValue[] = [
-      a.area, a.activos, a.con_fallas, a.n, a.stops, a.down, a.mttr, a.mtbf,
+      a.area, a.areaMadre, a.activos, a.con_fallas, a.n, a.stops, a.down, a.mttr, a.mtbf,
       a.disp === null ? null : a.disp / 100, a.resp, a.cost, Math.round(a.rep), a.elig,
     ];
     vals.forEach((v, i) => put(S, r, i + 1, v, { fmt: fmS[i], align: i > 0 ? 'center' : undefined }));
@@ -628,6 +649,7 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   S.autoFilterRef = `A${hrS}:${colLetter(colsS.length)}${lastS}`;
   const totS: CellValue[] = [
     'Total (todas las áreas)',
+    '',
     m.areaRows.reduce((s, a) => s + a.activos, 0),
     m.global.activosConFallas,
     m.global.fallas,
@@ -643,8 +665,8 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   ];
   totS.forEach((v, i) => put(S, r + 1, i + 1, v, { fmt: fmS[i], bold: true, fill: AZUL_CLARO, align: i > 0 ? 'center' : undefined }));
   S.setCell(r + 3, 1, 'El total de MTBF, MTTR y disponibilidad se calcula sobre todos los equipos, igual que los indicadores de Reportes; no es el promedio de las áreas. El MTBF de un área solo considera sus equipos con al menos 2 fallas con detención.', S_NOTE);
-  S.setCell(r + 4, 1, 'Al filtrar por Área, la fila Total no cambia.', S_NOTE);
-  S.setColWidths([22, 9, 12, 12, 12, 14, 11, 11, 13, 14, 15, 15, 13]);
+  S.setCell(r + 4, 1, 'Al filtrar por Área o Área madre, la fila Total no cambia. «Área madre» agrupa las subáreas de Cristales (Corte, Pulido, Destaje, Impresión, Horno) para filtrarlas juntas.', S_NOTE);
+  S.setColWidths([22, 16, 9, 12, 12, 12, 14, 11, 11, 13, 14, 15, 15, 13]);
   S.setFreeze(1, hrS);
   S.printTitleRows = `${hrS}:${hrS}`;
 
@@ -652,11 +674,11 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   const Da = new SheetBuilder('Detalle por activo');
   titleBlock(Da, 'Detalle por activo (Pareto de fallas y costos)', `Periodo ${fd(m.from)} a ${fd(m.to)} · activos con fallas o costos en el periodo · ordenado por cantidad de fallas`);
   const colsDa = [
-    'Área', 'TAG', 'Equipo', 'Criticidad registrada', 'Fallas y hallazgos', '% del total', '% acumulado',
+    'Área', 'Área madre', 'TAG', 'Equipo', 'Criticidad registrada', 'Fallas y hallazgos', '% del total', '% acumulado',
     'Fallas con detención', 'Detención (h hábiles)', 'MTTR (h hábiles)', 'MTBF (h hábiles)',
     'Respuesta (h hábiles)', 'Costo (CLP)', 'Repuestos (CLP)',
   ];
-  const fmDa: (string | undefined)[] = [undefined, undefined, undefined, undefined, '0', PCT, PCT, '0', H1, H1, H1, H1, CLP, CLP];
+  const fmDa: (string | undefined)[] = [undefined, undefined, undefined, undefined, undefined, '0', PCT, PCT, '0', H1, H1, H1, H1, CLP, CLP];
   const hrDa = 4;
   headerRow(Da, hrDa, colsDa);
   r = hrDa + 1;
@@ -665,7 +687,7 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
     acc += x.n;
     const a = x.a;
     const vals: CellValue[] = [
-      x.area, a.tag || 'S/TAG', `${a.tipo} ${a.marca}`.trim(), a.criticidad || '—',
+      x.area, x.areaMadre, a.tag || 'S/TAG', `${a.tipo} ${a.marca}`.trim(), a.criticidad || '—',
       x.n, x.n / m.totalN, acc / m.totalN, x.stops, x.down, x.mttr, x.mtbf, x.resp, x.cost, Math.round(x.rep),
     ];
     vals.forEach((v, i) => put(Da, r, i + 1, v, { fmt: fmDa[i] }));
@@ -675,21 +697,21 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   Da.autoFilterRef = `A${hrDa}:${colLetter(colsDa.length)}${lastDa}`;
   Da.setCell(r + 1, 1, 'El % acumulado corresponde al orden de todas las áreas (Pareto general). Si filtras un área, el % sigue siendo sobre el total general.', S_NOTE);
   Da.setCell(r + 2, 1, 'MTBF: solo en equipos con al menos 2 fallas con detención en el periodo; si no, «—». «Criticidad registrada» es la del activo en la app.', S_NOTE);
-  Da.setColWidths([14, 17, 26, 12, 11, 9, 10, 11, 12, 10, 10, 11, 13, 13]);
-  Da.setFreeze(2, hrDa);
+  Da.setColWidths([14, 14, 17, 26, 12, 11, 9, 10, 11, 12, 10, 10, 11, 13, 13]);
+  Da.setFreeze(3, hrDa);
   Da.printTitleRows = `${hrDa}:${hrDa}`;
 
   // ---------- 4. Registro de fallas ----------
   const R = new SheetBuilder('Registro de fallas');
   titleBlock(R, 'Registro de fallas y hallazgos', `Periodo ${fd(m.from)} a ${fd(m.to)} · todas las áreas · horas hábiles`);
   const colsR = [
-    'N°', 'Fecha reporte', 'Área', 'TAG', 'Equipo', 'Tipo', 'Severidad', 'Estado',
+    'N°', 'Fecha y hora reporte', 'Área', 'Área madre', 'TAG', 'Equipo', 'Tipo', 'Severidad', 'Estado',
     'Detiene producción', 'Inicio detención', 'Liberación', 'Detención (h hábiles)',
     'Inicio solución', 'Respuesta (h hábiles)', 'Descripción',
     'Costo documentos (CLP)', 'Repuestos (CLP)', 'Dato de prueba',
   ];
   const fmR: (string | undefined)[] = [
-    '0', DT, undefined, undefined, undefined, undefined, undefined, undefined,
+    '0', DT, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     undefined, DT, DT, H1, DT, H1, undefined, CLP, CLP, undefined,
   ];
   const hrR = 4;
@@ -703,6 +725,7 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
       f.numero,
       new Date(f.creado),
       m.areaLabel(f.asset_id),
+      m.areaMadreLabel(f.asset_id),
       a?.tag || 'S/TAG',
       a ? `${a.tipo} ${a.marca}`.trim() : '—',
       f.tipo === 'hallazgo' ? 'Hallazgo' : 'Falla',
@@ -722,16 +745,17 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
     vals.forEach((v, i) =>
       put(R, r, i + 1, v, {
         fmt: fmR[i],
-        wrap: i === 14,
-        fill: i === 17 && sim ? 'FDE3CC' : undefined,
+        wrap: i === 15,
+        fill: i === 18 && sim ? 'FDE3CC' : undefined,
       }),
     );
     r += 1;
   }
   const lastR = Math.max(hrR, r - 1);
   R.autoFilterRef = `A${hrR}:${colLetter(colsR.length)}${lastR}`;
-  R.setColWidths([6, 16, 12, 16, 24, 10, 12, 15, 11, 16, 16, 12, 16, 12, 60, 14, 12, 9]);
-  R.setFreeze(3, hrR);
+  R.setCell(r + 1, 1, 'Fechas y horas en hora de Chile (America/Santiago). Las marcas de tiempo exactas (reporte, inicio y liberación de detención, inicio de solución) quedan como base para futuros análisis.', S_NOTE);
+  R.setColWidths([6, 17, 12, 14, 16, 24, 10, 12, 15, 11, 16, 16, 12, 16, 12, 60, 14, 12, 9]);
+  R.setFreeze(4, hrR);
   R.printTitleRows = `${hrR}:${hrR}`;
 
   // ---------- 5. Preventivo ----------
@@ -739,21 +763,22 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   titleBlock(V, 'Mantenimiento preventivo', `Órdenes preventivas creadas entre ${fd(m.from)} y ${fd(m.to)} · estado de los planes al ${fmtDate(m.now)}`);
   V.setCell(4, 1, 'Cumplimiento por área', S_SUB);
   const colsV1 = [
-    'Área', 'Planes', 'OT generadas', 'OT completadas', 'OT en curso', 'OT en espera',
+    'Área', 'Área madre', 'Planes', 'OT generadas', 'OT completadas', 'OT en curso', 'OT en espera',
     'OT pendientes', 'Planes vencidos (hoy)', '% cumplimiento (completadas / generadas)', 'Intervenciones imprevistas',
   ];
   const hrV1 = 5;
   headerRow(V, hrV1, colsV1);
   r = hrV1 + 1;
   for (const a of m.prevArea) {
-    const vals: CellValue[] = [a.area, a.planes, a.gen, a.comp, a.curso, a.espera, a.pend, a.vencidos, a.cumpl, a.interv];
-    vals.forEach((v, i) => put(V, r, i + 1, v, { fmt: i === 8 ? PCT : i > 0 ? '0' : undefined, align: i > 0 ? 'center' : undefined }));
+    const vals: CellValue[] = [a.area, a.areaMadre, a.planes, a.gen, a.comp, a.curso, a.espera, a.pend, a.vencidos, a.cumpl, a.interv];
+    vals.forEach((v, i) => put(V, r, i + 1, v, { fmt: i === 9 ? PCT : i > 1 ? '0' : undefined, align: i > 1 ? 'center' : undefined }));
     r += 1;
   }
   const gGen = m.prevArea.reduce((s, a) => s + a.gen, 0);
   const gComp = m.prevArea.reduce((s, a) => s + a.comp, 0);
   const totV: CellValue[] = [
     'Total',
+    '',
     m.prevArea.reduce((s, a) => s + a.planes, 0),
     gGen,
     gComp,
@@ -766,7 +791,7 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   ];
   totV.forEach((v, i) =>
     put(V, r, i + 1, v, {
-      fmt: i === 8 ? PCT : i > 0 ? '0' : undefined,
+      fmt: i === 9 ? PCT : i > 1 ? '0' : undefined,
       bold: true,
       fill: AZUL_CLARO,
       align: i > 0 ? 'center' : undefined,
@@ -776,11 +801,11 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   V.setCell(r, 1, 'Órdenes de trabajo preventivas del periodo', S_SUB);
   r += 1;
   const colsV2 = [
-    'Área', 'TAG', 'Equipo', 'Plan', 'Descripción OT', 'Estado', 'Responsable',
+    'Área', 'Área madre', 'TAG', 'Equipo', 'Plan', 'Descripción OT', 'Estado', 'Responsable',
     'Creada', 'Inicio', 'Término', 'Motivo espera', 'Costo documentos (CLP)', 'Repuestos (CLP)',
   ];
   const fmV2: (string | undefined)[] = [
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     DT, DT, DT, undefined, CLP, CLP,
   ];
   const hrV2 = r;
@@ -791,6 +816,7 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
     const p = w.plan_id ? m.planById.get(w.plan_id) : undefined;
     const vals: CellValue[] = [
       m.areaLabel(w.asset_id),
+      m.areaMadreLabel(w.asset_id),
       a?.tag || 'S/TAG',
       a ? `${a.tipo} ${a.marca}`.trim() : '—',
       p ? p.nombre : '—',
@@ -807,8 +833,8 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
     vals.forEach((v, i) =>
       put(V, r, i + 1, v, {
         fmt: fmV2[i],
-        wrap: i === 3 || i === 4,
-        fill: i === 5 && w.estado === 'en_espera' ? 'CFE2F3' : undefined,
+        wrap: i === 4 || i === 5,
+        fill: i === 6 && w.estado === 'en_espera' ? 'CFE2F3' : undefined,
       }),
     );
     r += 1;
@@ -825,7 +851,7 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   V.setCell(r, 1, `Planes preventivos: estado actual al ${fmtDate(m.now)}`, S_SUB);
   r += 1;
   const colsV3 = [
-    'Área', 'TAG', 'Equipo', 'Plan', 'Frecuencia', 'Próxima fecha', 'Semáforo',
+    'Área', 'Área madre', 'TAG', 'Equipo', 'Plan', 'Frecuencia', 'Próxima fecha', 'Semáforo',
     'OT abierta', 'Responsable', 'OT generadas en periodo', 'OT completadas en periodo', 'Intervenciones imprevistas en periodo',
   ];
   const hrV3 = r;
@@ -838,17 +864,18 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
     const a = p.a;
     const pp = p.p;
     put(V, r, 1, p.area);
-    put(V, r, 2, a?.tag || 'S/TAG');
-    put(V, r, 3, a ? `${a.tipo} ${a.marca}`.trim() : '—');
-    put(V, r, 4, pp.nombre, { wrap: true });
-    put(V, r, 5, p.freq);
-    putDateIso(V, r, 6, pp.proxima_fecha);
-    put(V, r, 7, p.sem, { fill: SEM_FILL[p.sem] });
-    put(V, r, 8, p.ot ? EST_OT_LABELS[p.ot.estado] ?? p.ot.estado : 'Sin OT abierta');
-    put(V, r, 9, m.profileName(pp.responsable));
-    put(V, r, 10, p.gen, { fmt: '0' });
-    put(V, r, 11, p.comp, { fmt: '0' });
-    put(V, r, 12, p.interv.length, { fmt: '0' });
+    put(V, r, 2, p.areaMadre);
+    put(V, r, 3, a?.tag || 'S/TAG');
+    put(V, r, 4, a ? `${a.tipo} ${a.marca}`.trim() : '—');
+    put(V, r, 5, pp.nombre, { wrap: true });
+    put(V, r, 6, p.freq);
+    putDateIso(V, r, 7, pp.proxima_fecha);
+    put(V, r, 8, p.sem, { fill: SEM_FILL[p.sem] });
+    put(V, r, 9, p.ot ? EST_OT_LABELS[p.ot.estado] ?? p.ot.estado : 'Sin OT abierta');
+    put(V, r, 10, m.profileName(pp.responsable));
+    put(V, r, 11, p.gen, { fmt: '0' });
+    put(V, r, 12, p.comp, { fmt: '0' });
+    put(V, r, 13, p.interv.length, { fmt: '0' });
     r += 1;
   }
   r += 1;
@@ -860,122 +887,10 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
     V.setCell(r, 1, `• ${t}`, S_NOTE);
     r += 1;
   }
-  V.setColWidths([14, 17, 24, 44, 40, 14, 18, 16, 16, 16, 18, 14, 12]);
+  V.setColWidths([14, 14, 17, 24, 44, 40, 14, 18, 16, 16, 16, 18, 14, 12]);
 
-  // ---------- 6. Confiabilidad ----------
-  const C = new SheetBuilder('Confiabilidad');
-  titleBlock(C, 'Confiabilidad: introducción al análisis', `Periodo ${fd(m.from)} a ${fd(m.to)} · horas hábiles · R(t) a ${T_MISION} h hábiles`);
-  C.setCell(4, 1, 'Confiabilidad por área', S_SUB);
-  const colsC1 = [
-    'Área', 'Fallas y hallazgos', 'Fallas con detención', 'Equipos con MTBF calculable',
-    'Horas de operación (h hábiles)', 'MTBF (h hábiles)', 'MTTR (h hábiles)', 'Disponibilidad',
-    'Tasa de fallas λ (fallas/h)', `R(${T_MISION} h)`,
-  ];
-  const fmC1: (string | undefined)[] = [undefined, '0', '0', '0', H1, H1, H1, PCT, LAM_FMT, PCT, undefined];
-  const hrC1 = 5;
-  headerRow(C, hrC1, colsC1);
-  C.setCell(hrC1, 11, 'Observación', S_HEADER);
-  for (let cc = 12; cc <= 15; cc++) C.setCell(hrC1, cc, null, S_HEADER);
-  C.merge(hrC1, 11, hrC1, 15);
-  const S_BORDER_EMPTY = styles.style({ border: true });
-  const S_BORDER_TOT = styles.style({ border: true, fill: AZUL_CLARO });
-  r = hrC1 + 1;
-  for (const a of m.relAreas) {
-    const vals: CellValue[] = [
-      a.area, a.n, a.stops, a.elegibles, a.oper, a.mtbf, a.mttr,
-      a.disp === null ? null : a.disp / 100, a.lam, a.Rt, a.obs || '—',
-    ];
-    vals.forEach((v, i) => put(C, r, i + 1, v, { fmt: fmC1[i], wrap: i === 10 }));
-    for (let cc = 12; cc <= 15; cc++) C.setCell(r, cc, null, S_BORDER_EMPTY);
-    C.merge(r, 11, r, 15);
-    C.setRowHeight(r, String(vals[10]).length > 60 ? 30 : 16);
-    r += 1;
-  }
-  const totC1: CellValue[] = [
-    'Total (todas las áreas)', m.global.fallas, m.global.stops, m.global.elegibles,
-    m.global.operElig, m.global.mtbf, m.global.mttr,
-    m.global.disp === null ? null : m.global.disp / 100, m.global.lam, m.global.Rt, '',
-  ];
-  totC1.forEach((v, i) => put(C, r, i + 1, v, { fmt: fmC1[i], bold: true, fill: AZUL_CLARO }));
-  for (let cc = 12; cc <= 15; cc++) C.setCell(r, cc, null, S_BORDER_TOT);
-  C.merge(r, 11, r, 15);
-  r += 2;
+  // ---------- 6. Gráficos & 7. Datos gráficos ----------
 
-  C.setCell(r, 1, 'Confiabilidad por activo', S_SUB);
-  r += 1;
-  const colsC2 = [
-    'Área', 'TAG', 'Equipo', 'Criticidad registrada', 'Fallas y hallazgos', 'Fallas con detención',
-    'Horas detenidas (h hábiles)', 'Horas de operación (h hábiles)', 'MTBF (h hábiles)', 'MTTR (h hábiles)',
-    'Disponibilidad', 'Tasa de fallas λ (fallas/h)', `R(${T_MISION} h)`,
-    'Clasificación por fallas y detención', 'Observación',
-  ];
-  const fmC2: (string | undefined)[] = [
-    undefined, undefined, undefined, undefined, '0', '0', H1, H1, H1, H1, PCT, LAM_FMT, PCT, undefined, undefined,
-  ];
-  const hrC2 = r;
-  headerRow(C, hrC2, colsC2);
-  r += 1;
-  const sortedRelAssets = [...m.relAssets].sort((x, y) => x.area.localeCompare(y.area) || y.n - x.n);
-  for (const x of sortedRelAssets) {
-    const a = x.a;
-    const vals: CellValue[] = [
-      x.area, a.tag || 'S/TAG', `${a.tipo} ${a.marca}`.trim(), a.criticidad || '—',
-      x.n, x.stops, x.down, x.oper, x.mtbf, x.mttr,
-      x.disp === null ? null : x.disp / 100, x.lam, x.Rt, x.clasif, x.obs || '—',
-    ];
-    vals.forEach((v, i) =>
-      put(C, r, i + 1, v, {
-        fmt: fmC2[i],
-        wrap: i === 14,
-        fill: i === 13 ? CLAS_FILL[x.clasif] : undefined,
-        align: i === 13 ? 'center' : undefined,
-      }),
-    );
-    r += 1;
-  }
-  const lastC2 = Math.max(hrC2, r - 1);
-  C.autoFilterRef = `A${hrC2}:${colLetter(colsC2.length)}${lastC2}`;
-  r += 1;
-
-  C.setCell(r, 1, 'Clasificación (conteo de activos)', S_SUB);
-  r += 1;
-  headerRow(C, r, ['Clasificación', 'Activos', 'Criterio']);
-  r += 1;
-  const critTxt: Record<'Alta' | 'Media' | 'Baja', string> = {
-    Alta: `${m.hiN} o más fallas Y detención de ${coma1(m.hiD)} h hábiles o más`,
-    Media: `${m.hiN} o más fallas O detención de ${coma1(m.hiD)} h hábiles o más`,
-    Baja: 'El resto de los activos con registros en el periodo',
-  };
-  for (const k of ['Alta', 'Media', 'Baja'] as const) {
-    put(C, r, 1, k, { fill: CLAS_FILL[k], align: 'center' });
-    put(C, r, 2, m.relAssets.filter((x) => x.clasif === k).length, { fmt: '0', align: 'center' });
-    put(C, r, 3, critTxt[k]);
-    r += 1;
-  }
-  r += 1;
-
-  C.setCell(r, 1, 'Definiciones y cuándo un dato no es confiable', S_SUB);
-  r += 1;
-  const defs = [
-    'MTBF (tiempo medio entre fallas): horas hábiles de operación del periodo (horas programadas menos horas detenidas) divididas por el número de fallas con detención. Igual que Reportes, solo se calcula en equipos con al menos 2 fallas con detención; en un área, solo con sus equipos que cumplen eso.',
-    'MTTR (tiempo medio de reparación): promedio de horas hábiles entre el inicio de la detención y la liberación, en fallas con detención ya liberadas.',
-    'Disponibilidad = MTBF / (MTBF + MTTR). Si falta el MTBF o el MTTR, se muestra «—».',
-    'Tasa de fallas λ: fallas con detención por hora hábil de operación. Equivale a 1 / MTBF.',
-    `R(${T_MISION} h): probabilidad estimada de que el equipo opere ${T_MISION} horas hábiles sin una falla con detención. Se calcula como R(t) = exp(−t / MTBF), suponiendo una tasa de fallas constante (sin desgaste creciente ni fallas de puesta en marcha). ${T_MISION} h hábiles equivalen a unos 4 meses de horario estándar, no a 30 días.`,
-    'Horas de operación: horas hábiles programadas del periodo menos las horas hábiles detenidas, sumadas solo para los equipos con MTBF calculable.',
-    `Clasificación por fallas y detención: cruza la cantidad de fallas y hallazgos con las horas detenidas. El umbral de detención (${coma1(m.hiD)} h) es la mediana de las horas detenidas de los activos que tuvieron detención en el periodo. Es una ayuda visual inicial y no reemplaza la criticidad registrada del activo.`,
-    'Cuándo un dato no es confiable: con menos de 2 fallas con detención no se calcula el MTBF («—»). Con 2 a 4 fallas la estimación es solo orientativa, porque pocas fallas pueden cambiar mucho el resultado. Si hay detenciones aún sin liberar, las horas detenidas siguen creciendo y el MTBF puede bajar. Con pocos meses de historia, conviene revisar los indicadores a medida que se acumulen más registros.',
-    'Los filtros de esta hoja están en la tabla por activo.',
-  ];
-  for (const t of defs) {
-    C.setCell(r, 1, `• ${t}`, S_NOTE_WRAP);
-    C.merge(r, 1, r, 15);
-    C.setRowHeight(r, 15 * (1 + Math.floor(t.length / 230)));
-    r += 1;
-  }
-  C.setColWidths([14, 17, 24, 12, 11, 11, 13, 14, 11, 11, 12, 13, 10, 16, 48]);
-
-  // ---------- 7. Gráficos & 8. Datos gráficos ----------
   const G = new SheetBuilder('Gráficos');
   G.zoomScale = 90;
   G.fitToHeight = 1;
@@ -989,7 +904,7 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
 
   const DG = new SheetBuilder('Datos gráficos', { hidden: true, showGridLines: true });
   const S_DG_CLP = styles.style({ numFmt: CLP });
-  DG.setCell(1, 20, 'Datos de los gráficos (todas las áreas)', S_SUB);
+  DG.setCell(1, 20, 'Datos de los gráficos (todas las áreas; subáreas de Cristales por separado)', S_SUB);
   DG.setCell(2, 20, 'Área', 0);
   const dgHeads = [
     'Fallas y hallazgos', 'Disponibilidad (%)', 'MTBF (h hábiles)', 'MTTR (h hábiles)',
@@ -1036,7 +951,7 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   DG.setColWidth(20, 30);
   for (let c = 21; c <= 27; c++) DG.setColWidth(c, 16);
 
-  const sheets = [P, S, Da, R, V, C, G, DG];
+  const sheets = [P, S, Da, R, V, G, DG];
   const { drawing, charts } = buildChartsXml(m.areaRows.length, top.length);
 
   // ---------- Workbook & Relationships ----------
@@ -1079,7 +994,7 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
   const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml" Id="rId1"/><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/metadata/core-properties" Target="docProps/core.xml" Id="rId2"/><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml" Id="rId3"/></Relationships>`;
 
-  const sheet7RelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  const sheetGraficosRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="/xl/drawings/drawing1.xml" Id="rId1"/></Relationships>`;
 
   const drawing1RelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1118,7 +1033,8 @@ export function buildReportExcelFromModel(m: ReportModel): Uint8Array {
     'xl/workbook.xml': strToU8(workbookXml),
     'xl/_rels/workbook.xml.rels': strToU8(workbookRelsXml),
     'xl/styles.xml': strToU8(styles.toXml()),
-    'xl/worksheets/_rels/sheet7.xml.rels': strToU8(sheet7RelsXml),
+    // La relación del dibujo va junto a la hoja «Gráficos», según su posición real en el libro.
+    [`xl/worksheets/_rels/sheet${sheets.indexOf(G) + 1}.xml.rels`]: strToU8(sheetGraficosRelsXml),
     'xl/drawings/drawing1.xml': strToU8(drawing),
     'xl/drawings/_rels/drawing1.xml.rels': strToU8(drawing1RelsXml),
   };

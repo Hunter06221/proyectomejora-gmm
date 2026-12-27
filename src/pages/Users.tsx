@@ -4,29 +4,35 @@ import { useApp } from '../lib/app';
 import { insert, isDemo, remove, supabase, uid, update } from '../lib/db';
 import { deviceCounts, notifyEvent } from '../lib/push';
 import type { Profile, Role } from '../lib/types';
+import { areaOptions, areaLabel } from '../lib/areas';
 import { ROLES, ROLE_LABEL, esAdmin, esMantencion, filtrarPorRol } from '../lib/roles';
 
-const ROLE_OPTIONS = ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>);
+type EditState = { nombre: string; email: string; rol: Role; aprueba_solped: boolean; aprueba_oc: boolean };
 
 export default function UsersPage() {
   const { data, me, reload, can } = useApp();
   const [sel, setSel] = useState<string | null>(null);
+  const [filtroRol, setFiltroRol] = useState<Role | ''>('');
   const [asg, setAsg] = useState({ kind: 'area', target: '' });
-  const [nu, setNu] = useState({ nombre: '', email: '', rol: 'supervisor' as Role, password: '' });
+  const [nu, setNu] = useState({ nombre: '', email: '', rol: 'supervisor' as Role, password: '', aprueba_solped: false, aprueba_oc: false });
   const [msg, setMsg] = useState('');
-  const [ed, setEd] = useState<{ nombre: string; email: string; rol: Role } | null>(null);
+  const [ed, setEd] = useState<EditState | null>(null);
   const [busy, setBusy] = useState(false);
   const [pw, setPw] = useState('');
-  const pick = (p: Profile) => { setSel(p.id); setPw(''); setAsgMsg(''); if (window.matchMedia('(max-width: 820px)').matches) window.scrollTo({ top: 0 }); setEd({ nombre: p.nombre, email: p.email, rol: p.rol }); setMsg(''); };
-  const [filtroRol, setFiltroRol] = useState<Role | ''>('');
-  const perfiles = filtrarPorRol(data.profiles, filtroRol);
+  const pick = (p: Profile) => {
+    setSel(p.id); setPw(''); setAsgMsg('');
+    if (window.matchMedia('(max-width: 820px)').matches) window.scrollTo({ top: 0 });
+    setEd({ nombre: p.nombre, email: p.email, rol: p.rol, aprueba_solped: !!p.aprueba_solped, aprueba_oc: !!p.aprueba_oc });
+    setMsg('');
+  };
   const admins = data.profiles.filter((p) => esAdmin(p.rol));
+  const visibles = filtrarPorRol(data.profiles, filtroRol);
   // Dispositivos con avisos activos por persona (solo lo ve el administrador; null = sin datos).
   const [dev, setDev] = useState<Record<string, number> | null>(null);
   useEffect(() => { if (!isDemo && can()) void deviceCounts().then(setDev); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Edita o elimina un perfil. En Supabase pasa por la función de servidor (que también cambia/elimina el acceso). */
-  const manage = async (action: 'update' | 'delete', p: Profile, v?: { nombre: string; email: string; rol: Role }): Promise<boolean> => {
+  const manage = async (action: 'update' | 'delete', p: Profile, v?: EditState): Promise<boolean> => {
     setBusy(true); setMsg('');
     try {
       if (isDemo) {
@@ -34,8 +40,10 @@ export default function UsersPage() {
         if (action === 'delete') {
           if (p.id === me!.id) return fail('No puedes eliminar tu propio perfil.');
           if (lastAdmin) return fail('Debe quedar al menos un administrador.');
-          const hist = data.failures.filter((f) => f.reportado_por === p.id).length + data.feedback.filter((f) => f.autor === p.id).length;
-          if (hist) return fail('Tiene reportes o comentarios de falla; cámbiale el rol a "Consulta" en su lugar.');
+          const hist = data.failures.filter((f) => f.reportado_por === p.id).length
+            + data.feedback.filter((f) => f.autor === p.id).length
+            + data.solpeds.filter((s) => s.solicitante === p.id || s.aprobado_por === p.id || s.oc_registrada_por === p.id || s.oc_aprobado_por === p.id || s.recepcion_por === p.id).length;
+          if (hist) return fail('Tiene historial asociado (fallas, comentarios o SOLPEDs); cámbiale el rol o quítale sus asignaciones en su lugar.');
           data.assignments.filter((a) => a.profile_id === p.id).forEach((a) => void remove('assignments', a.id));
           await remove('profiles', p.id);
         } else {
@@ -45,7 +53,6 @@ export default function UsersPage() {
         }
       } else {
         const { data: r, error } = await supabase!.functions.invoke('admin-manage-user', { body: { action, id: p.id, ...v } });
-        // Las respuestas 4xx traen el motivo en el cuerpo de la respuesta
         let reason: string | undefined = r?.error;
         if (!reason && error && 'context' in error) reason = (await (error as { context: Response }).context.json().catch(() => null))?.error;
         if (error || r?.error) return fail(reason ?? 'No se pudo completar la acción.');
@@ -59,7 +66,8 @@ export default function UsersPage() {
     const p = data.profiles.find((x) => x.id === sel);
     if (!p || !ed) return;
     if (!ed.nombre.trim() || !ed.email.trim()) return setMsg('Completa nombre y correo.');
-    if (await manage('update', p, { ...ed, nombre: ed.nombre.trim(), email: ed.email.trim() })) { setMsg('Cambios guardados.'); setEd({ ...ed, nombre: ed.nombre.trim(), email: ed.email.trim() }); }
+    const next: EditState = { ...ed, nombre: ed.nombre.trim(), email: ed.email.trim() };
+    if (await manage('update', p, next)) { setMsg('Cambios guardados.'); setEd(next); }
   };
   /** Solo administradores: asigna una contraseña nueva al acceso del perfil (la valida también el servidor). */
   const setPassword = async () => {
@@ -101,37 +109,54 @@ export default function UsersPage() {
   const create = async () => {
     if (!nu.nombre || !nu.email) return setMsg('Completa nombre y correo.');
     setMsg('');
-    if (isDemo) await insert('profiles', { id: uid(), nombre: nu.nombre, email: nu.email, rol: nu.rol });
+    if (isDemo) await insert('profiles', { id: uid(), nombre: nu.nombre, email: nu.email, rol: nu.rol, aprueba_solped: nu.aprueba_solped, aprueba_oc: nu.aprueba_oc });
     else {
       const { data: r, error } = await supabase!.functions.invoke('admin-create-user', { body: { ...nu, nombre: nu.nombre.trim(), email: nu.email.trim(), password: nu.password.trim() } });
       if (error || r?.error) return setMsg(r?.error ?? 'No se pudo crear el usuario.');
       setMsg('Usuario creado. Entrégale su contraseña inicial.');
     }
-    setNu({ nombre: '', email: '', rol: 'supervisor', password: '' }); await reload();
+    setNu({ nombre: '', email: '', rol: 'supervisor', password: '', aprueba_solped: false, aprueba_oc: false }); await reload();
   };
+  const roleOptions = ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>);
   return (
     <>
       <Top><h1>Usuarios y asignaciones</h1></Top>
       <div className={`grid g2 users ${sel ? 'has-sel' : ''}`}>
-        <div className="card"><h2>Perfiles</h2>
-          {sel && <button type="button" className="btn ghost sm only-mobile" style={{ marginTop: 8 }} onClick={() => { setSel(null); setEd(null); }}>← Volver a la lista de usuarios</button>}
-          <div className="row u-hide-sel" style={{ margin: '8px 0' }}>
-            <select style={{ maxWidth: 240 }} aria-label="Filtrar por rol" value={filtroRol} onChange={(e) => setFiltroRol(e.target.value as Role | '')}><option value="">Todos los roles</option>{ROLE_OPTIONS}</select>
-            <span className="muted">{perfiles.length} de {data.profiles.length} usuarios</span>
+        <div className="card">
+          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <h2 style={{ margin: 0 }}>Perfiles ({visibles.length})</h2>
+            <select aria-label="Filtrar por rol" style={{ maxWidth: 220 }} value={filtroRol} onChange={(e) => setFiltroRol(e.target.value as Role | '')}>
+              <option value="">Todos los roles</option>
+              {roleOptions}
+            </select>
           </div>
-          <table className="stack u-hide-sel"><tbody>{perfiles.map((p) => (
+          {sel && <button type="button" className="btn ghost sm only-mobile" style={{ marginTop: 8 }} onClick={() => { setSel(null); setEd(null); }}>← Volver a la lista de usuarios</button>}
+          <table className="stack u-hide-sel" style={{ marginTop: 8 }}><tbody>{visibles.map((p) => (
             <tr key={p.id} className="click" onClick={() => pick(p)} style={{ background: sel === p.id ? 'var(--sky-100)' : undefined }}>
-              <td><b>{p.nombre}</b><div className="muted">{p.email}</div></td>
-              <td><select value={p.rol} onClick={(e) => e.stopPropagation()} onChange={async (e) => { const rol = e.target.value as Role; if (await manage('update', p, { nombre: p.nombre, email: p.email, rol }) && sel === p.id) setEd((x) => x && { ...x, rol }); }}>{ROLE_OPTIONS}</select></td>
+              <td>
+                <b>{p.nombre}</b>
+                <div className="muted">{p.email}</div>
+                {(p.aprueba_solped || p.aprueba_oc) && (
+                  <div className="row" style={{ gap: 4, marginTop: 4 }}>
+                    {p.aprueba_solped && <span className="b info">Aprueba SOLPED</span>}
+                    {p.aprueba_oc && <span className="b ok">Aprueba OC</span>}
+                  </div>
+                )}
+              </td>
+              <td><select value={p.rol} onClick={(e) => e.stopPropagation()} onChange={async (e) => { const rol = e.target.value as Role; const v: EditState = { nombre: p.nombre, email: p.email, rol, aprueba_solped: !!p.aprueba_solped, aprueba_oc: !!p.aprueba_oc }; if (await manage('update', p, v) && sel === p.id) setEd((x) => x && { ...x, rol }); }}>{roleOptions}</select></td>
               <td className="muted">{data.assignments.filter((a) => a.profile_id === p.id).length} asig.</td>
               {dev && <td className={dev[p.id] ? 'avisos-on' : esMantencion(p.rol) ? 'avisos-off' : 'muted'} title="Dispositivos de esta persona con notificaciones activadas">{dev[p.id] ? `Avisos activos (${dev[p.id]})` : 'Avisos sin activar'}</td>}</tr>
-          ))}{!perfiles.length && <tr><td className="muted">Sin usuarios con este rol.</td></tr>}</tbody></table>
+          ))}</tbody></table>
           {sel && ed && <div className="form" style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--border-1)' }}>
             <h3>Editar perfil</h3>
             <div className="grid g4">
               <label className="f">Nombre<input value={ed.nombre} onChange={(e) => setEd({ ...ed, nombre: e.target.value })} /></label>
               <label className="f">Correo<input type="email" value={ed.email} onChange={(e) => setEd({ ...ed, email: e.target.value })} /></label>
-              <label className="f">Rol<select value={ed.rol} onChange={(e) => setEd({ ...ed, rol: e.target.value as Role })}>{ROLE_OPTIONS}</select></label>
+              <label className="f">Rol<select value={ed.rol} onChange={(e) => setEd({ ...ed, rol: e.target.value as Role })}>{roleOptions}</select></label>
+            </div>
+            <div className="row" style={{ gap: 16 }}>
+              <label className="row" style={{ gap: 6, cursor: 'pointer' }}><input type="checkbox" style={{ width: 'auto' }} checked={ed.aprueba_solped} onChange={(e) => setEd({ ...ed, aprueba_solped: e.target.checked })} />Aprueba SOLPED</label>
+              <label className="row" style={{ gap: 6, cursor: 'pointer' }}><input type="checkbox" style={{ width: 'auto' }} checked={ed.aprueba_oc} onChange={(e) => setEd({ ...ed, aprueba_oc: e.target.checked })} />Aprueba OC</label>
             </div>
             {can() && !isDemo && <div className="row" style={{ alignItems: 'flex-end' }}>
               <label className="f" style={{ maxWidth: 260 }}>Nueva contraseña (8+)<input type="text" autoComplete="off" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
@@ -147,22 +172,25 @@ export default function UsersPage() {
           <div className="row u-hide-sel" style={{ marginTop: 8 }}>
             <input style={{ maxWidth: 160 }} placeholder="Nombre" value={nu.nombre} onChange={(e) => setNu({ ...nu, nombre: e.target.value })} />
             <input style={{ maxWidth: 200 }} placeholder="correo@glasstech.cl" value={nu.email} onChange={(e) => setNu({ ...nu, email: e.target.value })} />
-            <select style={{ maxWidth: 220 }} value={nu.rol} onChange={(e) => setNu({ ...nu, rol: e.target.value as Role })}>{ROLE_OPTIONS}</select>
-            {!isDemo && <input style={{ maxWidth: 170 }} type="text" placeholder="Contraseña inicial (8+)" value={nu.password} onChange={(e) => setNu({ ...nu, password: e.target.value })} />}
-            <button className="btn sec" onClick={create}>Crear usuario</button>
+            <select style={{ maxWidth: 180 }} value={nu.rol} onChange={(e) => setNu({ ...nu, rol: e.target.value as Role })}>{roleOptions}</select>
+            {!isDemo && <input style={{ maxWidth: 160 }} type="text" placeholder="Contraseña (8+)" value={nu.password} onChange={(e) => setNu({ ...nu, password: e.target.value })} />}
+            <label className="row" style={{ gap: 6, cursor: 'pointer', fontSize: 13 }}><input type="checkbox" style={{ width: 'auto' }} checked={nu.aprueba_solped} onChange={(e) => setNu({ ...nu, aprueba_solped: e.target.checked })} />Aprueba SOLPED</label>
+            <label className="row" style={{ gap: 6, cursor: 'pointer', fontSize: 13 }}><input type="checkbox" style={{ width: 'auto' }} checked={nu.aprueba_oc} onChange={(e) => setNu({ ...nu, aprueba_oc: e.target.checked })} />Aprueba OC</label>
+            <button className="btn" onClick={create}>Crear</button>
           </div>
           {msg && <div className="alert" style={{ marginTop: 8 }}>{msg}</div>}
         </div>
         <div className="card"><h2>Asignaciones {sel && `· ${data.profiles.find((p) => p.id === sel)?.nombre}`}</h2>
-          {!sel ? <p className="muted">Selecciona un perfil.</p> : <>
-            <div className="row" style={{ margin: '12px 0' }}>
-              <select style={{ maxWidth: 110 }} value={asg.kind} onChange={(e) => setAsg({ kind: e.target.value, target: '' })}><option value="area">Área</option><option value="activo">Activo</option></select>
-              <select style={{ maxWidth: 260 }} value={asg.target} onChange={(e) => setAsg({ ...asg, target: e.target.value })}><option value="">—</option>
-                {asg.kind === 'area' ? data.areas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>) : data.assets.map((a) => <option key={a.id} value={a.id}>{a.tag || 'S/TAG'} · {a.tipo}</option>)}</select>
+          {!sel ? <div className="muted">Selecciona una persona para ver o agregar asignaciones de áreas o activos.</div> : <>
+            <div className="row" style={{ marginBottom: 12 }}>
+              <select style={{ maxWidth: 120 }} value={asg.kind} onChange={(e) => setAsg({ kind: e.target.value, target: '' })}><option value="area">Área</option><option value="activo">Activo</option></select>
+              <select style={{ maxWidth: 260 }} value={asg.target} onChange={(e) => { setAsg({ ...asg, target: e.target.value }); setAsgMsg(''); }}><option value="">Elegir…</option>
+                {asg.kind === 'area' ? areaOptions(data.areas).map((o) => <option key={o.area.id} value={o.area.id}>{areaLabel(o)}</option>)
+                  : data.assets.map((a) => <option key={a.id} value={a.id}>{a.tag || 'S/TAG'} · {a.tipo} {a.marca}</option>)}</select>
               <button className="btn" onClick={assign}>Asignar</button>
             </div>
-            {asgMsg && <div className="alert" role="status">{asgMsg}</div>}
-            <table><tbody>{mine.map((a) => <tr key={a.id}><td>{label(a)}</td><td><button className="btn ghost sm" onClick={async () => { await remove('assignments', a.id); await reload(); }}>Quitar</button></td></tr>)}</tbody></table>
+            {asgMsg && <div className="alert" style={{ marginBottom: 8 }}>{asgMsg}</div>}
+            <ul style={{ listStyle: 'none', padding: 0 }}>{mine.map((a) => <li key={a.id} className="row" style={{ justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border-1)' }}><span>{label(a)}</span><button className="btn ghost sm" onClick={async () => { await remove('assignments', a.id); await reload(); }}>Quitar</button></li>)}</ul>
           </>}
         </div>
       </div>

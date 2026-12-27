@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { QrCode } from 'lucide-react';
 import { useApp } from '../../lib/app';
-import { insert, uid } from '../../lib/db';
+import { uid } from '../../lib/db';
 import { ESTADO_ANTIGUO, nuevoActivoDesde, validarReemplazo } from '../../lib/capex';
 import { ejecutarReemplazo } from '../../lib/capexDb';
 import { ASSET_STATUS, AssetBadge, assetLabel } from '../../lib/ui';
 import type { Asset, AssetStatus, CapexProject } from '../../lib/types';
+import { areaLabel, areaOptions, esAreaMadre } from '../../lib/areas';
 
 /**
  * Reemplazo de activo guiado: estado final del equipo antiguo, activo nuevo (se crea aquí con área y tipo del antiguo, o se vincula uno existente)
@@ -37,12 +38,14 @@ export default function CapexReplacement({ p, edit }: { p: CapexProject; edit: b
     const v = validarReemplazo(p, estado, nid);
     if (v) return setErr(v);
     if (modo === 'crear' && (!nuevo.tipo.trim() || !nuevo.tag.trim())) return setErr('Indica al menos TAG y tipo del activo nuevo.');
+    const areaNuevo = modo === 'crear' ? nuevo.area_id : data.assets.find((a) => a.id === existente)?.area_id ?? null;
+    if (areaNuevo && esAreaMadre(areaNuevo, data.areas)) return setErr(`El área «${data.areas.find((a) => a.id === areaNuevo)?.nombre ?? ''}» agrupa subáreas; elige una subárea para el activo nuevo.`);
     const nombre = modo === 'crear' ? `${nuevo.tag} · ${nuevo.tipo}` : assetLabel(data.assets.find((a) => a.id === existente));
     if (!window.confirm(`¿Ejecutar el reemplazo?\n\n• ${assetLabel(old)} quedará «${ASSET_STATUS[estado][0]}».\n• ${nombre} lo reemplaza, con su propio historial desde cero.\n• Se activará la alerta de Tag/QR pendiente del nuevo activo.`)) return;
     setBusy(true);
     try {
-      if (modo === 'crear') { const { replaced_by_asset_id: _a, replaces_asset_id: _b, qr_pendiente: _q, ...row } = nuevo; await insert('assets', { ...row, tag: nuevo.tag.trim(), tipo: nuevo.tipo.trim() }); }
-      await ejecutarReemplazo(p, estado, nid!);
+      // Atómico en BD: el activo nuevo se crea dentro de la misma transacción del reemplazo.
+      await ejecutarReemplazo(p, estado, nid!, modo === 'crear' ? { ...nuevo, id: nid!, tag: nuevo.tag.trim(), tipo: nuevo.tipo.trim() } : null);
       await reloadTables(['assets', 'capex_projects']);
     } catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo ejecutar el reemplazo.'); } finally { setBusy(false); }
   };
@@ -60,7 +63,7 @@ export default function CapexReplacement({ p, edit }: { p: CapexProject; edit: b
           {(['tag', 'tipo', 'marca', 'modelo', 'serie'] as const).map((k) => <label key={k} className="f">{k.toUpperCase()}<input value={nuevo[k]} onChange={(e) => setNuevo({ ...nuevo, [k]: e.target.value })} /></label>)}
           <label className="f">Año fabricación<input type="number" value={nuevo.anio_fab ?? ''} onChange={(e) => setNuevo({ ...nuevo, anio_fab: e.target.value ? Number(e.target.value) : null })} /></label>
           <label className="f">Criticidad<input value={nuevo.criticidad} onChange={(e) => setNuevo({ ...nuevo, criticidad: e.target.value })} /></label>
-          <label className="f">Área<select value={nuevo.area_id ?? ''} onChange={(e) => setNuevo({ ...nuevo, area_id: e.target.value || null })}><option value="">—</option>{data.areas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}</select></label>
+          <label className="f">Área<select value={nuevo.area_id ?? ''} onChange={(e) => setNuevo({ ...nuevo, area_id: e.target.value || null })}><option value="">—</option>{areaOptions(data.areas).map((o) => <option key={o.area.id} value={o.area.id} disabled={esAreaMadre(o.area.id, data.areas)}>{areaLabel(o)}{esAreaMadre(o.area.id, data.areas) ? ' (elige subárea)' : ''}</option>)}</select></label>
         </div> : <label className="f" style={{ maxWidth: 420 }}>Activo nuevo<select value={existente} onChange={(e) => setExistente(e.target.value)}><option value="">—</option>{candidatos.map((a) => <option key={a.id} value={a.id}>{assetLabel(a)}</option>)}</select></label>}
         <p className="muted">Ambos equipos hacen la misma función pero funcionan distinto: el nuevo parte con historial limpio y queda enlazado como «Reemplaza a» / «Reemplazado por».</p>
         {err && <div className="alert red">{err}</div>}

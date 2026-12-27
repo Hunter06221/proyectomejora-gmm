@@ -1,7 +1,7 @@
 import type { TableName } from './types';
 
-/** Tablas que cambian a menudo y se refrescan solas (fallas, comentarios, estado de equipos, asignaciones, órdenes y stock del inventario). Los movimientos del inventario se leen al abrir cada ítem o falla. */
-export const LIVE_TABLES: TableName[] = ['failures', 'feedback', 'assets', 'assignments', 'plans', 'work_orders', 'work_order_comments', 'preventive_interventions', 'inventory_items'];
+/** Tablas que cambian a menudo y se refrescan solas (fallas, comentarios, estado de equipos, asignaciones y órdenes). */
+export const LIVE_TABLES: TableName[] = ['failures', 'feedback', 'assets', 'assignments', 'work_orders', 'solpeds', 'inventory_items', 'plans', 'work_order_comments', 'preventive_interventions', 'capex_projects'];
 /** Cada cuánto se refresca mientras la App está visible. */
 export const REFRESH_EVERY_MS = 60_000;
 /** Mínimo entre dos refrescos automáticos, para que volver a la App, el temporizador y un push seguidos no repitan consultas. */

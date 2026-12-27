@@ -2,10 +2,10 @@ import type { Profile, Role } from './types';
 
 /**
  * Roles de GMM y sus capacidades. Módulo puro (sin React) para poder probarlo con Vitest.
- * - Administrador, Gerencia Operaciones y Jefe de Mantención: mismo poder total (incluye Usuarios).
- * - Planificador de Mantención: todo lo de un administrador, salvo Administración (Usuarios y roles).
- * - Mantenimiento: electromecánicos (sin Costos OPEX; Proyecciones CAPEX solo lectura).
- * - Supervisor área: levanta fallas, comenta y valida (cierra o devuelve) las fallas de su área.
+ * - Administrador, Gerencia Operaciones y Jefe de Mantención: mismo poder total (incluye Usuarios y anulación de SOLPEDs ajenas).
+ * - Planificador de Mantención: gestión operativa completa, salvo Administración (Usuarios/roles) y anulación de SOLPEDs ajenas.
+ * - Mantenimiento: electromecánicos (flujo de fallas, edición/eliminación de fallas, OPEX total, planes/OT y Compras propias).
+ * - Supervisor área: reporta fallas, comenta, valida/cierra fallas de sus áreas/equipos (incl. Área Cristales), y ve en solo lectura Activos, Planes, Órdenes, Costos OPEX y Reportes (sin Compras ni Usuarios).
  */
 export const ROLES: Role[] = ['admin', 'gerencia_operaciones', 'jefe_mantencion', 'planificador', 'mantenimiento', 'supervisor'];
 
@@ -18,7 +18,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   supervisor: 'Supervisor área',
 };
 
-/** Roles con poder de administrador (incluye Usuarios y cambio de roles). */
+/** Roles con poder de administrador (incluye Usuarios, cambio de roles y eliminación/anulación de SOLPEDs). */
 export const ADMIN_ROLES: Role[] = ['admin', 'gerencia_operaciones', 'jefe_mantencion'];
 
 type R = Role | string | null | undefined;

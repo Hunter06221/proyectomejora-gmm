@@ -5,14 +5,16 @@ import { Top } from '../components/Brand';
 import PlansImport from '../components/PlansImport';
 import VoiceField from '../components/VoiceField';
 import { useApp } from '../lib/app';
-import { insert, remove, uid, update } from '../lib/db';
+import { insert, remove, uid } from '../lib/db';
+import { MSG_PLAN_CON_OT, completarOt, generarOt, mensajePreventivo } from '../lib/preventiveDb';
+import { archivarInformeOt } from '../lib/workOrderPdf';
+import { areaAndDescendants, areaLabel, areaOptions } from '../lib/areas';
 import { syncPreventiveAlerts } from '../lib/inbox';
 import { descargarPlantillaPlanes } from '../lib/plansExcel';
 import {
   FRECUENCIAS,
   FRECUENCIA_DIAS,
   FRECUENCIA_LABEL,
-  calcularProximaFecha,
   calcularSemaforo,
   etiquetaPerfil,
   frecuenciaLabel,
@@ -40,6 +42,7 @@ export default function Plans() {
   // Filtros acordados: solo Frecuencia y Responsable (filtro de tareas queda pendiente).
   const [filtroFrecuencia, setFiltroFrecuencia] = useState<PlanFrequency | ''>('');
   const [filtroResponsable, setFiltroResponsable] = useState('');
+  const [filtroArea, setFiltroArea] = useState('');
 
   const [panel, setPanel] = useState<Panel>('none');
   const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('plan'));
@@ -125,6 +128,10 @@ export default function Plans() {
         const freq = inferirFrecuencia(p);
         if (filtroFrecuencia && freq !== filtroFrecuencia) return false;
         if (filtroResponsable && (p.responsable ?? '') !== filtroResponsable) return false;
+        if (filtroArea) {
+          const area = data.assets.find((a) => a.id === p.asset_id)?.area_id;
+          if (!area || !areaAndDescendants(filtroArea, data.areas).has(area)) return false;
+        }
         return true;
       })
       .sort((a, b) => {
@@ -133,15 +140,20 @@ export default function Plans() {
         if (!b.proxima_fecha) return -1;
         return a.proxima_fecha.localeCompare(b.proxima_fecha);
       });
-  }, [data.plans, filtroFrecuencia, filtroResponsable]);
+  }, [data.plans, data.assets, data.areas, filtroFrecuencia, filtroResponsable, filtroArea]);
 
   // Intervenciones imprevistas filtradas por responsable (visibles cuando frecuencia = Todas o Imprevistos)
   const imprevistosVisibles = useMemo(() => {
     if (filtroFrecuencia && filtroFrecuencia !== 'imprevistos') return [];
     return [...data.preventive_interventions]
       .filter((i) => !filtroResponsable || (i.responsable ?? '') === filtroResponsable)
+      .filter((i) => {
+        if (!filtroArea) return true;
+        const area = data.assets.find((a) => a.id === i.asset_id)?.area_id;
+        return !!area && areaAndDescendants(filtroArea, data.areas).has(area);
+      })
       .sort((a, b) => b.realizado_en.localeCompare(a.realizado_en));
-  }, [data.preventive_interventions, filtroFrecuencia, filtroResponsable]);
+  }, [data.preventive_interventions, data.assets, data.areas, filtroFrecuencia, filtroResponsable, filtroArea]);
 
   const selectedPlan: Plan | undefined = selectedId ? data.plans.find((p) => p.id === selectedId) : undefined;
   const selectedOtAbierta = selectedPlan ? tieneOtAbierta(selectedPlan.id, data.work_orders) : undefined;
@@ -195,8 +207,8 @@ export default function Plans() {
     }
   };
 
-  /** Genera una OT preventiva SIN adelantar la próxima fecha (la fecha avanza al completarse la OT). */
-  const generarOt = async (p: Plan) => {
+  /** Genera una OT preventiva SIN adelantar la próxima fecha (la fecha avanza al completarse la OT). Función atómica en BD. */
+  const generar = async (p: Plan) => {
     setErr(''); setMsg('');
     if (tieneOtAbierta(p.id, data.work_orders)) {
       setErr(`El plan «${p.nombre}» ya tiene una orden de trabajo abierta.`);
@@ -204,21 +216,7 @@ export default function Plans() {
     }
     setBusy(true);
     try {
-      await insert('work_orders', {
-        id: uid(),
-        failure_id: null,
-        plan_id: p.id,
-        asset_id: p.asset_id,
-        tipo: 'preventivo',
-        asignado_a: p.responsable,
-        estado: 'pendiente',
-        descripcion: `${p.nombre}\n${p.tareas.map((t) => `☐ ${t}`).join('\n')}`,
-        creado: new Date().toISOString(),
-        inicio: null,
-        fin: null,
-        completado_por: null,
-        resultado: '',
-      });
+      await generarOt(p);
       await reloadTables(['work_orders']);
       setMsg(`Orden de trabajo generada para «${p.nombre}». La próxima fecha se actualizará cuando la orden se complete.`);
     } catch (e) {
@@ -230,30 +228,27 @@ export default function Plans() {
 
   const completarOtDesdeDetalle = async () => {
     if (!closingOt || !selectedPlan) return;
+    if (closingOt.estado !== 'en_curso') {
+      setErr('Solo se puede completar una orden de trabajo en curso. Iníciala primero desde Órdenes.');
+      return;
+    }
     if (!otResultado.trim()) {
       setErr('Describe lo realizado antes de completar la orden.');
       return;
     }
     setBusy(true); setErr(''); setMsg('');
     try {
-      const nowIso = new Date().toISOString();
-      await update('work_orders', closingOt.id, {
-        estado: 'completada',
-        inicio: closingOt.inicio ?? nowIso,
-        fin: nowIso,
-        completado_por: otPor || me?.id || closingOt.asignado_a || null,
-        resultado: otResultado.trim(),
-      });
-      const freq = inferirFrecuencia(selectedPlan);
-      if (freq !== 'imprevistos') {
-        const nuevaProxima = calcularProximaFecha(hoyLocalIso(new Date(nowIso)), freq);
-        await update('plans', selectedPlan.id, { proxima_fecha: nuevaProxima });
-      }
-      await reloadTables(['work_orders', 'plans']);
+      await completarOt(closingOt, otPor || me?.id || closingOt.asignado_a || null, otResultado, me?.id ?? null);
+      await reloadTables(['work_orders', 'plans', 'work_order_comments']);
       void syncPreventiveAlerts();
+      const id = closingOt.id;
       setClosingOt(null);
       setOtResultado('');
       setMsg('Orden completada y próxima fecha recalculada desde hoy.');
+      if (closingOt.tipo === 'preventivo') {
+        const pdf = await archivarInformeOt(id);
+        setMsg(pdf.ok ? 'Orden completada, próxima fecha recalculada desde hoy e informe PDF archivado.' : `Orden completada. El informe PDF no se pudo archivar (${pdf.error}); puedes generarlo desde el detalle de la OT.`);
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'No se pudo completar la orden.');
     } finally {
@@ -491,12 +486,21 @@ export default function Plans() {
               ))}
             </select>
           </label>
-          {(filtroFrecuencia || filtroResponsable) && (
+          <label className="f">
+            Filtrar por área
+            <select value={filtroArea} onChange={(e) => setFiltroArea(e.target.value)}>
+              <option value="">Todas las áreas</option>
+              {areaOptions(data.areas).map((o) => (
+                <option key={o.area.id} value={o.area.id}>{areaLabel(o)}</option>
+              ))}
+            </select>
+          </label>
+          {(filtroFrecuencia || filtroResponsable || filtroArea) && (
             <div>
               <button
                 type="button"
                 className="btn ghost sm"
-                onClick={() => { setFiltroFrecuencia(''); setFiltroResponsable(''); }}
+                onClick={() => { setFiltroFrecuencia(''); setFiltroResponsable(''); setFiltroArea(''); }}
               >
                 Limpiar filtros
               </button>
@@ -524,6 +528,7 @@ export default function Plans() {
               )}
             </div>
             <div className="sp" />
+            {can('mantenimiento') && <Link className="btn ghost sm" to={`/compras/nueva?plan=${selectedPlan.id}`}>Solicitar compra</Link>}
             <button type="button" className="btn ghost sm" onClick={() => selectPlan(null)}>Cerrar detalle</button>
           </div>
 
@@ -579,10 +584,11 @@ export default function Plans() {
                     {selectedOtAbierta ? (
                       <>
                         <WoBadge s={selectedOtAbierta.estado} />
+                        {selectedOtAbierta.estado === 'pendiente' && <span className="muted">Iníciala desde Órdenes para poder completarla.</span>}
                         {selectedOtAbierta.estado === 'en_espera' && selectedOtAbierta.motivo_espera && (
                           <span className="muted">Motivo: {selectedOtAbierta.motivo_espera}</span>
                         )}
-                        {selectedOtAbierta.estado !== 'en_espera' && (
+                        {selectedOtAbierta.estado === 'en_curso' && (
                           <button
                             type="button"
                             className="btn sm accent"
@@ -598,7 +604,7 @@ export default function Plans() {
                         <Link className="btn ghost sm" to={`/ordenes/${selectedOtAbierta.id}`}>Ver detalle OT</Link>
                       </>
                     ) : (
-                      <button type="button" className="btn sm" disabled={busy} onClick={() => void generarOt(selectedPlan)}>
+                      <button type="button" className="btn sm" disabled={busy} onClick={() => void generar(selectedPlan)}>
                         Generar OT
                       </button>
                     )}
@@ -719,10 +725,13 @@ export default function Plans() {
                             OT · {WO_STATUS[otAbierta.estado][0]}
                           </Link>
                         ) : (
-                          <button type="button" className="btn sm" disabled={busy} onClick={() => void generarOt(p)}>
+                          <button type="button" className="btn sm" disabled={busy} onClick={() => void generar(p)}>
                             Generar OT
                           </button>
                         )
+                      )}
+                      {can('mantenimiento') && (
+                        <Link className="btn ghost sm" to={`/compras/nueva?plan=${p.id}`}>Solicitar compra</Link>
                       )}
                       {can('mantenimiento') && (
                         <button type="button" className="btn ghost sm" onClick={() => void eliminarPlan(p)}>

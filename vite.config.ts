@@ -14,9 +14,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'apple-touch-icon.png', 'glasstech-logo.png'],
       manifest: {
-        name: 'GMM · Glasstech Maintenance Manager',
-        short_name: 'GMM',
-        description: 'Gestión de mantenimiento de activos Glasstech',
+        name: 'GMM Sandbox',
+        short_name: 'GMM Sandbox',
+        description: 'Entorno de pruebas y simulaciones de GMM (Sandbox)',
         lang: 'es-CL',
         theme_color: '#00324b',
         background_color: '#ffffff',

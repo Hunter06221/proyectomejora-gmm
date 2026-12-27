@@ -3,13 +3,14 @@ import { Link } from 'react-router-dom';
 import { Trash2 } from 'lucide-react';
 import { useApp } from '../lib/app';
 import { insert, inventoryMissing, uid } from '../lib/db';
-import { esConsumible, lineasDeFalla, opcionesParaFalla, ubicacion } from '../lib/inventory';
+import { esConsumible, lineasDeFalla, opcionesParaFalla, parseNum, superaStock, ubicacion } from '../lib/inventory';
+import { formatCLP, sumNum, toNum } from '../lib/format';
 import { quitarDeFalla, registrarMovimiento, useMovimientos } from '../lib/inventoryDb';
 import { areaOfAsset } from '../lib/schedule';
 import { SemaforoBadge } from '../pages/Inventory';
 import type { Failure, InventoryMovement } from '../lib/types';
 
-const clp = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
+const clp = (n: unknown) => formatCLP(n);
 const num = (n: number) => n.toLocaleString('es-CL', { maximumFractionDigits: 2 });
 
 /**
@@ -20,18 +21,19 @@ const num = (n: number) => n.toLocaleString('es-CL', { maximumFractionDigits: 2 
  * `canEdit`: Mantención con la falla abierta, o un administrador. `cerrada`: Mantención con la falla resuelta/cerrada (solo lectura, con aviso).
  */
 export default function FailureInventory({ f, canEdit, cerrada = false }: { f: Failure; canEdit: boolean; cerrada?: boolean }) {
-  const { data, me, reloadTables } = useApp();
+  const { data, me, can, reloadTables } = useApp();
   const [q, setQ] = useState(''); const [itemId, setItemId] = useState(''); const [cant, setCant] = useState('1');
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const { movs: todos, loading, err: loadErr } = useMovimientos({ failure_id: f.id });
   const movs = [...todos].sort((a, b) => a.creado.localeCompare(b.creado));
   const itemOf = (id: string) => data.inventory_items.find((i) => i.id === id);
   const { consumos, usos } = lineasDeFalla(movs);
-  const valorDe = (m: InventoryMovement) => (m.valor_unitario ?? 0) * -m.cantidad;
-  const total = consumos.reduce((s, m) => s + valorDe(m), 0);
+  const valorDe = (m: InventoryMovement) => toNum(m.valor_unitario ?? 0) * -toNum(m.cantidad);
+  const total = sumNum(consumos, valorDe);
   const sinValor = consumos.some((m) => m.valor_unitario == null);
   const opc = opcionesParaFalla(data.inventory_items, q, f.asset_id, areaOfAsset(f.asset_id, data.assets) ?? null);
   const sel = itemOf(itemId);
+  const verFicha = can('mantenimiento');
 
   // Línea en el historial de la falla, como hace GMM al editar datos (lib/failureAdmin.ts → logEdit).
   const anotar = (comentario: string) => insert('feedback', { id: uid(), failure_id: f.id, autor: me!.id, comentario, estado: null, creado: new Date().toISOString() });
@@ -39,9 +41,9 @@ export default function FailureInventory({ f, canEdit, cerrada = false }: { f: F
     setErr('');
     if (!sel) return setErr('Elige un ítem del inventario.');
     const consume = esConsumible(sel.tipo);
-    const n = Number(cant.replace(',', '.'));
+    const n = parseNum(cant) ?? 0;
     if (consume && !(n > 0)) return setErr('Indica la cantidad usada.');
-    if (consume && n > sel.stock && !window.confirm(`La cantidad (${num(n)} ${sel.unidad}) supera el stock disponible de ${sel.codigo} (${num(sel.stock)} ${sel.unidad}).\n\n¿Registrar igual? El stock quedará en ${num(sel.stock - n)}.`)) return;
+    if (consume && superaStock(n, sel.stock)) return setErr(`La cantidad (${num(n)} ${sel.unidad}) supera el stock disponible de ${sel.codigo} (${num(toNum(sel.stock))} ${sel.unidad}). El stock no puede quedar negativo.`);
     if (!consume && usos.some((m) => m.item_id === sel.id)) return setErr('Esa herramienta ya está registrada en esta falla.');
     setBusy(true);
     try {
@@ -61,11 +63,12 @@ export default function FailureInventory({ f, canEdit, cerrada = false }: { f: F
       await reloadTables(['inventory_items', 'feedback']);
     } catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo quitar.'); } finally { setBusy(false); }
   };
-  const nombre = (id: string) => { const i = itemOf(id); return i ? <><Link to={`/inventario/${i.id}`}><b>{i.codigo}</b></Link> · {i.descripcion}</> : '—'; };
+  // Supervisor no ve /inventario: el código se muestra sin enlace.
+  const nombre = (id: string) => { const i = itemOf(id); if (!i) return '—'; return <>{verFicha ? <Link to={`/inventario/${i.id}`}><b>{i.codigo}</b></Link> : <b>{i.codigo}</b>} · {i.descripcion}</>; };
 
   return (
     <div className="card" style={{ marginTop: 16 }}><h2>Repuestos / insumos y herramientas utilizadas</h2>
-      {inventoryMissing && <div className="alert" style={{ marginTop: 12 }}>El inventario aún no está habilitado en la base de datos (falta aplicar la migración 0012).</div>}
+      {inventoryMissing && <div className="alert" style={{ marginTop: 12 }}>El inventario aún no está habilitado en la base de datos (falta aplicar la migración 0017).</div>}
       {cerrada && <div className="alert" style={{ marginTop: 12 }}>La falla está {f.estado === 'cerrado' ? 'cerrada' : 'resuelta'}: sus repuestos quedan solo de lectura. Si hay que corregirlos, pídeselo a un administrador.</div>}
       {loadErr && <div className="alert red" style={{ marginTop: 12 }}>{loadErr}</div>}
       <h3 style={{ marginTop: 12 }}>Repuestos e insumos (se descuentan del inventario)</h3>
@@ -94,7 +97,7 @@ export default function FailureInventory({ f, canEdit, cerrada = false }: { f: F
           {esConsumible(sel.tipo)
             ? <label className="f" style={{ maxWidth: 220, marginTop: 8 }}>Cantidad usada ({sel.unidad})<input type="number" inputMode="decimal" min="0" step="any" value={cant} onChange={(e) => setCant(e.target.value)} /></label>
             : <div className="muted" style={{ marginTop: 6 }}>{sel.tipo}: solo queda mencionada en esta falla, no se descuenta del inventario.</div>}
-          {esConsumible(sel.tipo) && Number(cant.replace(',', '.')) > sel.stock && <div className="alert" style={{ marginTop: 8 }}>Atención: la cantidad supera el stock disponible ({num(sel.stock)} {sel.unidad}).</div>}
+          {esConsumible(sel.tipo) && superaStock(parseNum(cant) ?? 0, sel.stock) && <div className="alert" style={{ marginTop: 8 }}>Atención: la cantidad supera el stock disponible ({num(toNum(sel.stock))} {sel.unidad}); no se puede registrar.</div>}
         </div>}
         <div className="row"><button className="btn sec" disabled={busy || !sel} onClick={agregar}>{busy ? 'Guardando…' : 'Agregar a la falla'}</button></div>
       </div>}

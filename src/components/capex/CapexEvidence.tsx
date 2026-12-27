@@ -3,7 +3,7 @@ import { Trash2 } from 'lucide-react';
 import { useApp } from '../../lib/app';
 import { insert, remove, uid } from '../../lib/db';
 import { ETAPAS } from '../../lib/capex';
-import { subirFotoCapex } from '../../lib/capexDb';
+import { borrarFotoCapex, subirFotoCapex, useFotosCapex } from '../../lib/capexDb';
 import { fmt } from '../../lib/ui';
 import PhotoAttach from '../PhotoAttach';
 import type { CapexEtapa, CapexProject } from '../../lib/types';
@@ -11,7 +11,7 @@ import type { CapexEtapa, CapexProject } from '../../lib/types';
 /** Galería Antes / Durante / Después: fotos por etapa con nota y fecha, en columnas para comparar. */
 export function CapexPhotos({ p, edit }: { p: CapexProject; edit: boolean }) {
   const { data, me, reloadTables } = useApp();
-  const fotos = data.capex_photos.filter((f) => f.project_id === p.id).sort((a, b) => a.creado.localeCompare(b.creado));
+  const fotos = useFotosCapex(data.capex_photos.filter((f) => f.project_id === p.id).sort((a, b) => a.creado.localeCompare(b.creado)));
   const [etapa, setEtapa] = useState<CapexEtapa>('antes'); const [shots, setShots] = useState<string[]>([]); const [nota, setNota] = useState('');
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const who = (id: string | null) => data.profiles.find((x) => x.id === id)?.nombre ?? '';
@@ -25,7 +25,7 @@ export function CapexPhotos({ p, edit }: { p: CapexProject; edit: boolean }) {
   };
   const borrar = async (id: string) => {
     if (!window.confirm('¿Eliminar esta foto?')) return;
-    try { await remove('capex_photos', id); await reloadTables(['capex_photos']); } catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo eliminar.'); }
+    try { const url = data.capex_photos.find((f) => f.id === id)?.url; await remove('capex_photos', id); if (url) await borrarFotoCapex(url); await reloadTables(['capex_photos']); } catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo eliminar.'); }
   };
   return (
     <div className="card" style={{ marginTop: 16 }}>

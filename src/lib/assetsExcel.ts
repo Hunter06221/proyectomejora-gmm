@@ -1,4 +1,5 @@
 import type { Area, Asset, AssetStatus } from './types';
+import { areaOptions, childrenOf, esAreaMadre } from './areas';
 import { assetQrUrl } from './qr';
 
 /**
@@ -7,6 +8,7 @@ import { assetQrUrl } from './qr';
  * e importación con vista previa. La importación nunca borra activos.
  */
 
+export const PROD_ORIGIN = 'https://gmm-v2.vercel.app';
 export const ENCABEZADOS_ACTIVOS = ['Área', 'TAG', 'Tipo', 'Marca', 'Modelo', 'N° Serial', 'Año Fabricación', 'Estado', 'Diagnóstico', 'Criticidad', 'Enlace QR\n(abre la app)', 'QR'];
 export const ANCHOS_ACTIVOS = [15, 18, 17, 15, 24, 20, 13, 17, 34, 11, 34, 16];
 export const HOJA_ACTIVOS = 'Activos';
@@ -14,6 +16,9 @@ export const HOJA_ACTIVOS = 'Activos';
 export const ESTADO_TEXTO: Record<AssetStatus, string> = {
   operativo: 'Operativo', fuera_servicio: 'Fuera de servicio', en_mantencion: 'En mantención', standby: 'Standby', desincorporado: 'Desincorporado',
 };
+
+/** Fija el dominio productivo en los enlaces QR exportados para no filtrar URLs de preview o localhost. */
+export const resolveQrOrigin = (origin?: string): string => (origin && origin === PROD_ORIGIN ? origin : PROD_ORIGIN);
 
 /** Texto sin tildes, espacios repetidos ni mayúsculas, para comparar. */
 export const norm = (v: unknown): string => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -28,18 +33,23 @@ export function texto(v: unknown): string {
 
 const col = (i: number) => String.fromCharCode(65 + i);
 
-/** Fórmula de la columna QR: imagen del QR del enlace de la misma fila. */
-export const formulaQr = (fila: number) => 'IMAGEN("https://quickchart.io/qr?text="&ENCODEURL(' + col(10) + fila + '))';
+/** Fórmula universal OOXML de la columna QR: Excel la muestra como IMAGEN (ES) o IMAGE (EN). */
+export const formulaQr = (fila: number) => '_xlfn.IMAGE("https://quickchart.io/qr?text="&ENCODEURL(' + col(10) + fila + '))';
 
 type Celda = string | number | null | { f: string };
 
-/** Filas de la hoja Activos (encabezado incluido), ordenadas por área y TAG. */
-export function filasActivos(assets: Asset[], areas: Area[], origin: string): Celda[][] {
+/** Filas de la hoja Activos (encabezado incluido), ordenadas por árbol de áreas (subáreas de Cristales juntas) y TAG. */
+export function filasActivos(assets: Asset[], areas: Area[], origin: string = PROD_ORIGIN): Celda[][] {
   const areaName = (id: string | null) => areas.find((a) => a.id === id)?.nombre ?? '';
-  const orden = [...assets].sort((a, b) => {
-    const aa = areaName(a.area_id) || 'zzz'; const ba = areaName(b.area_id) || 'zzz';
-    return aa.localeCompare(ba, 'es') || (a.tag || '').localeCompare(b.tag || '', 'es', { numeric: true }) || (a.tipo || '').localeCompare(b.tipo || '', 'es') || a.id.localeCompare(b.id);
-  });
+  const areaOrder = new Map(areaOptions(areas).map((o, idx) => [o.area.id, idx]));
+  const rank = (id: string | null) => (id && areaOrder.has(id) ? areaOrder.get(id)! : Number.MAX_SAFE_INTEGER);
+  const orden = [...assets].sort((a, b) =>
+    (rank(a.area_id) - rank(b.area_id))
+    || (areaName(a.area_id) || 'zzz').localeCompare(areaName(b.area_id) || 'zzz', 'es')
+    || (a.tag || '').localeCompare(b.tag || '', 'es', { numeric: true })
+    || (a.tipo || '').localeCompare(b.tipo || '', 'es')
+    || a.id.localeCompare(b.id),
+  );
   const filas: Celda[][] = [ENCABEZADOS_ACTIVOS];
   orden.forEach((a, i) => {
     filas.push([
@@ -53,21 +63,21 @@ export function filasActivos(assets: Asset[], areas: Area[], origin: string): Ce
 export function filasInstrucciones(total: number): string[][] {
   return [
     ['LISTADO DE ACTIVOS  ·  GLASSTECH S.A.'],
-    ['Exportado desde la app GMM'],
+    ['Exportado desde la app GMM v2'],
     [],
-    ['Contenido', 'La hoja «Activos» tiene los ' + total + ' activos de la app, ordenados por área y TAG. Todas las columnas tienen filtro, incluida Área.'],
+    ['Contenido', 'La hoja «Activos» tiene los ' + total + ' activos de la app, ordenados por árbol de áreas (subáreas de Cristales juntas) y TAG. Todas las columnas tienen filtro, incluida Área.'],
     ['Columnas', 'Área / TAG / Tipo / Marca / Modelo / N° Serial / Año Fabricación / Estado / Diagnóstico / Criticidad / Enlace QR (abre la app) / QR.'],
-    ['QR', 'La columna QR usa =IMAGEN("https://quickchart.io/qr?text=" & ENCODEURL(celda del Enlace QR)). El enlace abre en la app el reporte de falla con ese equipo ya elegido, igual que las etiquetas QR impresas. Necesita Excel 365 o Excel 2021 o posterior con conexión a internet.'],
-    ['Edición', 'Modificar, importar y exportar activos está habilitado para Administrador, Gerencia Operaciones, Jefe de Mantención y Planificador de Mantención.'],
+    ['QR', 'La columna QR usa =_xlfn.IMAGE("https://quickchart.io/qr?text=" & ENCODEURL(celda del Enlace QR)), fórmula universal que Excel muestra como IMAGEN en español o IMAGE en inglés. El enlace apunta a ' + PROD_ORIGIN + ' y abre el reporte de falla con ese equipo ya elegido. Necesita Excel 365 o Excel 2021 o posterior con conexión a internet.'],
+    ['Permisos', 'Crear, editar e importar activos está habilitado para Administrador, Gerencia Operaciones, Jefe de Mantención y Planificador de Mantención. Exportar el listado también está disponible para Mantenimiento.'],
     ['Importar', 'Al importar, la app muestra una vista previa (nuevos, modificados, sin cambios y errores) antes de confirmar. La importación nunca borra activos: los que no aparecen en el Excel quedan como están. Las celdas vacías no borran datos existentes.'],
     ['Identificación', 'Si el Enlace QR trae ?activo=<id> de un activo existente, se usa ese activo. Si no, se busca por TAG; si el TAG está repetido, se desempata por Tipo y/o N° Serial. Si sigue ambiguo, la fila queda con error.'],
-    ['Activos nuevos', 'Un activo nuevo agregado en el Excel todavía no tiene identificador interno, así que su Enlace QR queda vacío. Pasos: 1) agregue la fila con sus datos; 2) impórtela en la app; 3) vuelva a exportar el listado: la app ya le asignó el identificador y el enlace y el QR aparecen solos.'],
-    ['Valores', 'Estado: Operativo, En mantención, Fuera de servicio, Standby o Desincorporado. Criticidad: A1…A3, B1…B3 o C1…C3. El área debe existir en la app.'],
+    ['Activos nuevos', 'Un activo nuevo agregado en el Excel todavía no tiene identificador interno, así que su Enlace QR queda vacío. Pasos: 1) agregue la fila con sus datos indicando una subárea concreta (no el área madre Cristales); 2) impórtela en la app; 3) vuelva a exportar el listado: la app ya le asignó el identificador y el enlace y el QR aparecen solos.'],
+    ['Valores', 'Estado: Operativo, En mantención, Fuera de servicio, Standby o Desincorporado. Criticidad: A1…A3, B1…B3 o C1…C3. El área debe existir en la app y no ser un área madre con subáreas.'],
   ];
 }
 
-/** Genera el libro .xlsx del listado de activos, con la fórmula IMAGEN en la columna QR. */
-export async function libroActivos(assets: Asset[], areas: Area[], origin: string): Promise<Uint8Array> {
+/** Genera el libro .xlsx del listado de activos, con la fórmula _xlfn.IMAGE en la columna QR. */
+export async function libroActivos(assets: Asset[], areas: Area[], origin: string = PROD_ORIGIN): Promise<Uint8Array> {
   const XLSX = await import('xlsx');
   const filas = filasActivos(assets, areas, origin);
   const ws = XLSX.utils.aoa_to_sheet(filas);
@@ -84,8 +94,8 @@ export async function libroActivos(assets: Asset[], areas: Area[], origin: strin
 }
 
 /**
- * SheetJS escribe las fórmulas IMAGEN como celda de error (t="e") y agrega metadatos de matriz dinámica.
- * Se quita el tipo de error para que Excel calcule la fórmula al abrir, igual que en la plantilla acordada.
+ * SheetJS escribe las fórmulas _xlfn.IMAGE como celda de error (t="e") y agrega metadatos de matriz dinámica.
+ * Se quita el tipo de error para que Excel calcule la fórmula al abrir.
  */
 export async function corregirFormulas(bytes: Uint8Array): Promise<Uint8Array> {
   const XLSX = await import('xlsx');
@@ -94,15 +104,17 @@ export async function corregirFormulas(bytes: Uint8Array): Promise<Uint8Array> {
   cfb.FullPaths.forEach((p: string, i: number) => {
     if (!/xl\/worksheets\/sheet\d+\.xml$/.test(p)) return;
     const e = cfb.FileIndex[i];
-    const s = dec.decode(e.content as Uint8Array).replace(/ t="e"( cm="\d+")?><f>IMAGEN/g, '><f>IMAGEN').replace(/(<f>IMAGEN[^<]*<\/f>)<v>[^<]*<\/v>/g, '$1');
+    const s = dec.decode(e.content as Uint8Array)
+      .replace(/ t="e"( cm="\d+")?><f>_xlfn\.IMAGE/g, '><f>_xlfn.IMAGE')
+      .replace(/(<f>_xlfn\.IMAGE[^<]*<\/f>)<v>[^<]*<\/v>/g, '$1');
     const c = enc.encode(s);
     e.content = c; e.size = c.length;
   });
   return new Uint8Array(XLSX.CFB.write(cfb, { type: 'buffer', fileType: 'zip' }) as Uint8Array);
 }
 
-export async function descargarActivosExcel(assets: Asset[], areas: Area[], origin: string, hoy = new Date().toISOString().slice(0, 10)): Promise<void> {
-  const bytes = await libroActivos(assets, areas, origin);
+export async function descargarActivosExcel(assets: Asset[], areas: Area[], origin?: string, hoy = new Date().toISOString().slice(0, 10)): Promise<void> {
+  const bytes = await libroActivos(assets, areas, resolveQrOrigin(origin));
   const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   const a = document.createElement('a');
   a.href = url; a.download = 'Listado_Activos_GMM_' + hoy + '.xlsx';
@@ -170,7 +182,7 @@ function idDesdeEnlace(s: string): string | null {
 /**
  * Planifica la importación sin escribir nada.
  * Identificación: 1) Enlace QR con ?activo=<id> existente; 2) TAG; 3) TAG repetido: desempate por Tipo y/o N° Serial; 4) si sigue ambiguo, error.
- * Celdas vacías no cambian datos existentes. Nunca se borran activos.
+ * Rechaza áreas padre con subáreas (p. ej. Cristales). Celdas vacías no cambian datos existentes. Nunca se borran activos.
  */
 export function planificarActivos(filas: FilaExcel[], assets: Asset[], areas: Area[], nuevoId: () => string): FilaImport[] {
   const byId = new Map(assets.map((a) => [a.id, a]));
@@ -186,6 +198,11 @@ export function planificarActivos(filas: FilaExcel[], assets: Asset[], areas: Ar
     if (v.area) {
       const ar = areas.find((a) => norm(a.nombre) === norm(v.area));
       if (!ar) { err('El área «' + v.area + '» no existe en la app.'); continue; }
+      if (esAreaMadre(ar.id, areas)) {
+        const subs = childrenOf(ar.id, areas).map((c) => c.nombre).join(', ');
+        err('«' + ar.nombre + '» es un área que agrupa subáreas; indica la subárea (' + subs + ').');
+        continue;
+      }
       area_id = ar.id;
     }
     let estado: AssetStatus | undefined;

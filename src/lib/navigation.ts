@@ -4,16 +4,14 @@ import { esAdmin, esGestor, puedeRol } from './roles';
 export { puedeRol };
 
 /**
- * Definición del menú agrupado de GMM (de lo general a lo particular).
+ * Definición del menú agrupado de GMM v2 (Fase 1: menú agrupado; Fase 3 agrega «Recursos» con Repuestos y herramientas).
  * Módulo puro: sin React ni íconos, para poder probarlo con Vitest.
- * Las rutas existentes NO cambian; aquí solo se agrupan.
  */
 
-/** Regla de visibilidad: mismos criterios que el menú plano anterior (y la ruta /etiquetas). */
 export type Visibilidad =
   | 'todos'          // cualquier usuario con sesión (incluye Supervisor área)
   | 'admin'          // Administración: Administrador, Gerencia Operaciones y Jefe de Mantención
-  | 'gestor'         // administradores y Planificador de Mantención (p. ej. Costos OPEX)
+  | 'gestor'         // administradores y Planificador de Mantención
   | 'mantenimiento'  // equipo de Mantención: gestores + Mantenimiento (can('mantenimiento'))
   | 'avisos';        // solo si la bandeja de avisos está habilitada (inbox.enabled)
 
@@ -44,7 +42,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { to: '/avisos', label: 'Avisos', icon: 'BellRing', visible: 'avisos' },
   ] },
   { id: 'activos', label: 'Activos', items: [
-    { to: '/activos', label: 'Activos', icon: 'Boxes', visible: 'todos' },
+    { to: '/activos', label: 'Activos', icon: 'Boxes', visible: 'todos', match: ['/activos'] },
     { to: '/etiquetas', label: 'Etiquetas QR', icon: 'QrCode', visible: 'mantenimiento' },
   ] },
   { id: 'correctiva', label: 'Mantención correctiva', items: [
@@ -53,15 +51,16 @@ export const NAV_GROUPS: NavGroup[] = [
     { to: '/tablero', label: 'Tablero', icon: 'Columns3', visible: 'todos' },
   ] },
   { id: 'preventiva', label: 'Mantención preventiva', items: [
-    { to: '/planes', label: 'Planes', icon: 'CalendarClock', visible: 'mantenimiento' },
-    { to: '/ordenes', label: 'Órdenes', icon: 'ClipboardList', visible: 'mantenimiento' },
+    { to: '/planes', label: 'Planes', icon: 'CalendarClock', visible: 'todos' },
+    { to: '/ordenes', label: 'Órdenes', icon: 'ClipboardList', visible: 'todos' },
   ] },
   { id: 'recursos', label: 'Recursos', items: [
-    { to: '/inventario', label: 'Repuestos y herramientas', icon: 'Package', visible: 'mantenimiento' },
+    { to: '/inventario', label: 'Repuestos y herramientas', icon: 'Package', visible: 'mantenimiento', match: ['/inventario'] },
   ] },
   { id: 'gestion', label: 'Gestión y finanzas', items: [
-    { to: '/costos', label: 'Costos OPEX', icon: 'Wallet', visible: 'gestor' },
-    { to: '/capex', label: 'Proyecciones CAPEX', icon: 'TrendingUp', visible: 'mantenimiento' },
+    { to: '/compras', label: 'Compras', icon: 'ShoppingCart', visible: 'mantenimiento', match: ['/compras'] },
+    { to: '/costos', label: 'Costos OPEX', icon: 'Wallet', visible: 'todos' },
+    { to: '/capex', label: 'Proyecciones CAPEX', icon: 'TrendingUp', visible: 'todos', match: ['/capex'] },
     { to: '/reportes', label: 'Reportes', icon: 'BarChart3', visible: 'todos' },
   ] },
   { id: 'admin', label: 'Administración', items: [
@@ -71,7 +70,6 @@ export const NAV_GROUPS: NavGroup[] = [
 
 /** Accesos fijos de la barra inferior del celular (en este orden); "Más" se agrega al final. */
 export const MOBILE_FIXED: string[] = ['/', '/fallas', '/avisos', '/tablero'];
-
 
 export function esVisible(v: Visibilidad, ctx: NavContext): boolean {
   switch (v) {

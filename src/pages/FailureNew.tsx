@@ -13,6 +13,7 @@ import { MAX_PHOTOS, MAX_VIDEOS, MAX_VIDEO_BYTES, assetLabel, blobToDataUrl, com
 import { failureExtraFields } from '../config/failureFields';
 import { notifyEvent } from '../lib/push';
 import type { Failure, FailureKind } from '../lib/types';
+import { areaAndDescendants } from '../lib/areas';
 
 const nowLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
@@ -21,7 +22,7 @@ export default function FailureNew() {
   const nav = useNavigate();
   const [sp] = useSearchParams();
   const mine = useMemo(() => {
-    const ids = new Set(data.assignments.filter((x) => x.profile_id === me!.id).flatMap((x) => (x.asset_id ? [x.asset_id] : data.assets.filter((a) => a.area_id === x.area_id).map((a) => a.id))));
+    const ids = new Set(data.assignments.filter((x) => x.profile_id === me!.id).flatMap((x) => (x.asset_id ? [x.asset_id] : data.assets.filter((a) => a.area_id && areaAndDescendants(x.area_id!, data.areas).has(a.area_id)).map((a) => a.id))));
     return ids;
   }, [data, me]);
   const [onlyMine, setOnlyMine] = useState(me!.rol === 'supervisor');

@@ -1,11 +1,18 @@
 import { SCHEDULE_TEXT } from '../config/schedules';
+import { areaOptions, childrenOf } from './areas';
+import { toNum } from './format';
 import { availability, downtimeHours, MIN_FAILURES_MTBF, mtbf, mttr } from './kpi';
-import { costosPeriodoPorActivo } from './preventive';
-import { areaOfAsset, avgResponse, makeSchedOf, responseHours, workingHours } from './schedule';
+import { hoyLocalIso } from './preventive';
+import { areaOfAsset, avgResponse, makeSchedOf, responseHours } from './schedule';
 import type { Area, Asset, CostDoc, Failure, Plan, PreventiveIntervention, Profile, WorkOrder } from './types';
 
-export const T_MISION = 720;
-export const CRIT_MIN_FALLAS = 2;
+/**
+ * Fase 6 · Modelo de datos del reporte (pantalla /reportes y Excel).
+ * Sin cálculo de confiabilidad R(t): el libro solo detalla y grafica los datos presentes en la app.
+ * Áreas: se listan las áreas operativas (hojas del árbol). Un área madre como Cristales no aparece como fila
+ * propia salvo que tenga activos asignados directamente; sus subáreas se muestran por separado y la columna
+ * «Área madre» permite filtrar Cristales completo dentro de Excel.
+ */
 
 export interface ValorMapEntry {
   valor: number;
@@ -34,6 +41,7 @@ export interface ReportInput {
 export interface AssetReportRow {
   a: Asset;
   area: string;
+  areaMadre: string;
   n: number;
   stops: number;
   down: number;
@@ -46,7 +54,9 @@ export interface AssetReportRow {
 }
 
 export interface AreaReportRow {
+  areaId: string | null;
   area: string;
+  areaMadre: string;
   activos: number;
   con_fallas: number;
   n: number;
@@ -62,31 +72,10 @@ export interface AreaReportRow {
   x: Failure[];
 }
 
-export type CriticidadClasif = 'Alta' | 'Media' | 'Baja';
-
-export interface RelAssetRow extends AssetReportRow {
-  prog: number;
-  oper: number | null;
-  lam: number | null;
-  Rt: number | null;
-  disp: number | null;
-  obs: string;
-  clasif: CriticidadClasif;
-}
-
-export interface RelAreaRow extends AreaReportRow {
-  elegibles: number;
-  prog: number | null;
-  oper: number | null;
-  stops_el: number | null;
-  lam: number | null;
-  Rt: number | null;
-  obs: string;
-}
-
 export interface PlanReportRow {
   p: Plan;
   area: string;
+  areaMadre: string;
   a: Asset | undefined;
   freq: string;
   sem: string;
@@ -98,7 +87,9 @@ export interface PlanReportRow {
 }
 
 export interface PrevAreaRow {
+  areaId: string | null;
   area: string;
+  areaMadre: string;
   planes: number;
   gen: number;
   comp: number;
@@ -126,7 +117,10 @@ export interface ReportModel {
   profileName: (id: string | null | undefined) => string;
   assetById: Map<string, Asset>;
   planById: Map<string, Plan>;
+  /** Área propia del activo (subárea si cuelga de un área madre). */
   areaLabel: (assetId: string) => string;
+  /** Área madre del activo (p. ej. Cristales); si no cuelga de ninguna, su misma área. */
+  areaMadreLabel: (assetId: string) => string;
   isStop: (f: Failure) => boolean;
   downtimeOf: (f: Failure) => number;
   responseOf: (f: Failure) => number;
@@ -145,14 +139,7 @@ export interface ReportModel {
     down: number;
     cost: number;
     rep: number;
-    operElig: number;
-    lam: number | null;
-    Rt: number | null;
   };
-  relAssets: RelAssetRow[];
-  relAreas: RelAreaRow[];
-  hiN: number;
-  hiD: number;
   planRows: PlanReportRow[];
   prevArea: PrevAreaRow[];
   primeraFalla: Date | null;
@@ -166,6 +153,7 @@ export interface ReportModel {
 const FREQ_LABELS: Record<string, string> = {
   semanal: 'Semanal',
   mensual: 'Mensual',
+  bimensual: 'Bimensual',
   trimestral: 'Trimestral',
   semestral: 'Semestral',
   anual: 'Anual',
@@ -187,12 +175,7 @@ export const EST_OT_LABELS: Record<string, string> = {
   completada: 'Completada',
 };
 
-function localIsoDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
+const SIN_AREA = 'Sin área';
 
 function daysBetweenIso(a: string, b: string): number {
   const da = Date.UTC(Number(a.slice(0, 4)), Number(a.slice(5, 7)) - 1, Number(a.slice(8, 10)));
@@ -200,12 +183,28 @@ function daysBetweenIso(a: string, b: string): number {
   return Math.round((db - da) / 86_400_000);
 }
 
-function classifyCriticidad(n: number, down: number, hiN: number, hiD: number): CriticidadClasif {
-  const a = n >= hiN;
-  const b = down >= hiD && down > 0;
-  if (a && b) return 'Alta';
-  if (a || b) return 'Media';
-  return 'Baja';
+/**
+ * Áreas operativas del reporte, en orden de árbol: todas las áreas hoja. Un área madre (con subáreas) solo se
+ * incluye si tiene activos asignados directamente, para no perder datos ni mostrar una fila vacía.
+ */
+export function areasOperativas(areas: Area[], assets: Pick<Asset, 'area_id'>[]): Area[] {
+  const directos = new Set(assets.map((a) => a.area_id).filter((x): x is string => Boolean(x)));
+  return areaOptions(areas)
+    .map((o) => o.area)
+    .filter((a) => childrenOf(a.id, areas).length === 0 || directos.has(a.id));
+}
+
+/** Nombre del área madre de un área (la raíz de su rama); si es raíz, su propio nombre. */
+export function nombreAreaMadre(areaId: string | null | undefined, areas: Area[]): string {
+  const byId = new Map(areas.map((a) => [a.id, a]));
+  let cur = areaId ? byId.get(areaId) : undefined;
+  if (!cur) return SIN_AREA;
+  const seen = new Set<string>([cur.id]);
+  while (cur.parent_id && byId.has(cur.parent_id) && !seen.has(cur.parent_id)) {
+    cur = byId.get(cur.parent_id)!;
+    seen.add(cur.id);
+  }
+  return cur.nombre;
 }
 
 export function computeReportModel(input: ReportInput): ReportModel {
@@ -224,30 +223,49 @@ export function computeReportModel(input: ReportInput): ReportModel {
   const planById = new Map(data.plans.map((p) => [p.id, p]));
   const profileById = new Map(data.profiles.map((p) => [p.id, p.nombre]));
 
-  const areaLabel = (assetId: string): string => {
+  const areaIdOf = (assetId: string): string | null => {
     const aid = areaOfAsset(assetId, data.assets);
-    return (aid && areaNameById.get(aid)) || 'Sin área';
+    return aid && areaNameById.has(aid) ? aid : null;
   };
+  const areaLabel = (assetId: string): string => {
+    const aid = areaIdOf(assetId);
+    return (aid && areaNameById.get(aid)) || SIN_AREA;
+  };
+  const areaMadreLabel = (assetId: string): string => nombreAreaMadre(areaIdOf(assetId), data.areas);
   const profileName = (id: string | null | undefined): string => (id && profileById.get(id)) || '—';
-  const repFailOf = (id: string): number => valorFallas.get(id)?.valor ?? 0;
-  const repWoOf = (id: string): number => valorOrdenes.get(id)?.valor ?? 0;
+  const repFailOf = (id: string): number => toNum(valorFallas.get(id)?.valor);
+  const repWoOf = (id: string): number => toNum(valorOrdenes.get(id)?.valor);
 
   const isStop = (f: Failure): boolean => Boolean(f.detiene_produccion && f.inicio_detencion);
   const downtimeOf = (f: Failure): number => downtimeHours(f, now, schedOf(f));
   const responseOf = (f: Failure): number => responseHours(f, schedOf(f), now);
 
-  // Opción B: todas las áreas, respetando el periodo Desde/Hasta
+  // Siempre todas las áreas del periodo Desde/Hasta (el filtro de área de la pantalla no se aplica al Excel).
   const fs = data.failures.filter((f) => inPeriod(f.creado));
   const wsPeriod = data.work_orders.filter((w) => inPeriod(w.creado));
   const periodIds = new Set(fs.map((f) => f.id));
 
-  const costosByAsset = costosPeriodoPorActivo(data.cost_docs, periodIds, data.failures, data.work_orders, from, to);
+  // Misma regla que costosPeriodoPorActivo (documentos de fallas del periodo + documentos de OT con fecha en el
+  // periodo, sin duplicar), sumando montos con toNum por si PostgREST los entrega como texto.
+  const costosByAsset = new Map<string, number>();
+  for (const c of data.cost_docs) {
+    let aid: string | undefined;
+    if (c.failure_id) {
+      if (!periodIds.has(c.failure_id)) continue;
+      aid = data.failures.find((f) => f.id === c.failure_id)?.asset_id;
+    } else if (c.work_order_id) {
+      const fecha = c.fecha.slice(0, 10);
+      if (fecha < from || fecha > to) continue;
+      aid = data.work_orders.find((w) => w.id === c.work_order_id)?.asset_id;
+    } else continue;
+    if (aid) costosByAsset.set(aid, (costosByAsset.get(aid) ?? 0) + toNum(c.monto));
+  }
   const costByFail = new Map<string, number>();
   const costByWo = new Map<string, number>();
   const unlinkedCosts: CostDoc[] = [];
 
   for (const c of data.cost_docs) {
-    const monto = Number(c.monto) || 0;
+    const monto = toNum(c.monto);
     if (c.failure_id) {
       if (periodIds.has(c.failure_id)) costByFail.set(c.failure_id, (costByFail.get(c.failure_id) ?? 0) + monto);
     } else if (c.work_order_id) {
@@ -259,13 +277,21 @@ export function computeReportModel(input: ReportInput): ReportModel {
     }
   }
 
-  const areaOrderSet = new Set(data.areas.map((a) => a.nombre));
-  // Si existiera algún activo sin área con registros, incluir "Sin área"
-  for (const f of fs) {
-    const lbl = areaLabel(f.asset_id);
-    if (!areaOrderSet.has(lbl)) areaOrderSet.add(lbl);
-  }
-  const areaOrder = [...areaOrderSet].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  // Áreas operativas en orden de árbol (Cristales solo con sus subáreas).
+  const ops = areasOperativas(data.areas, data.assets);
+  const areaList: { id: string | null; nombre: string; madre: string }[] = ops.map((a) => ({
+    id: a.id, nombre: a.nombre, madre: nombreAreaMadre(a.id, data.areas),
+  }));
+  const knownIds = new Set(ops.map((a) => a.id));
+  const haySinArea = [...data.assets.map((a) => a.id), ...fs.map((f) => f.asset_id)].some((id) => {
+    const aid = areaIdOf(id);
+    return !aid || !knownIds.has(aid);
+  });
+  if (haySinArea) areaList.push({ id: null, nombre: SIN_AREA, madre: SIN_AREA });
+  const keyOf = (assetId: string): string | null => {
+    const aid = areaIdOf(assetId);
+    return aid && knownIds.has(aid) ? aid : null;
+  };
 
   const eligibleAssetIds = (fl: Failure[]): string[] => {
     const by = new Map<string, number>();
@@ -275,19 +301,17 @@ export function computeReportModel(input: ReportInput): ReportModel {
     return [...by.entries()].filter(([, c]) => c >= MIN_FAILURES_MTBF).map(([id]) => id);
   };
 
-  const horasProgramadas = (aids: string[]): number =>
-    aids.reduce((s, id) => s + workingHours(schedOf({ asset_id: id }), f0, t0), 0);
-
   const assetRows: AssetReportRow[] = [];
   for (const a of data.assets) {
     const x = fs.filter((f) => f.asset_id === a.id);
     const wsr = wsPeriod.filter((w) => w.asset_id === a.id);
-    const cost = costosByAsset.get(a.id) ?? 0;
+    const cost = toNum(costosByAsset.get(a.id));
     const rep = x.reduce((s, f) => s + repFailOf(f.id), 0) + wsr.reduce((s, w) => s + repWoOf(w.id), 0);
     if (!x.length && cost === 0 && rep === 0) continue;
     assetRows.push({
       a,
       area: areaLabel(a.id),
+      areaMadre: areaMadreLabel(a.id),
       n: x.length,
       stops: x.filter(isStop).length,
       down: x.reduce((s, f) => s + downtimeOf(f), 0),
@@ -302,14 +326,16 @@ export function computeReportModel(input: ReportInput): ReportModel {
   assetRows.sort((x, y) => y.n - x.n || y.cost - x.cost);
   const totalN = assetRows.reduce((s, r) => s + r.n, 0) || 1;
 
-  const areaRows: AreaReportRow[] = areaOrder.map((an) => {
-    const aids = data.assets.filter((a) => areaLabel(a.id) === an);
-    const x = fs.filter((f) => areaLabel(f.asset_id) === an);
+  const areaRows: AreaReportRow[] = areaList.map((al) => {
+    const aids = data.assets.filter((a) => keyOf(a.id) === al.id);
+    const x = fs.filter((f) => keyOf(f.asset_id) === al.id);
     const M = mttr(x, schedOf);
     const B = mtbf(x, f0, t0, now, schedOf);
-    const ar = assetRows.filter((r) => r.area === an);
+    const ar = assetRows.filter((r) => keyOf(r.a.id) === al.id);
     return {
-      area: an,
+      areaId: al.id,
+      area: al.nombre,
+      areaMadre: al.madre,
       activos: aids.length,
       con_fallas: new Set(x.map((f) => f.asset_id)).size,
       n: x.length,
@@ -330,75 +356,9 @@ export function computeReportModel(input: ReportInput): ReportModel {
   const gB = mtbf(fs, f0, t0, now, schedOf);
   const gD = availability(gB, gM);
   const gR = avgResponse(fs, schedOf);
-  const gDown = assetRows.reduce((s, r) => s + r.down, 0);
-  const gCost = assetRows.reduce((s, r) => s + r.cost, 0);
-  const gRep = assetRows.reduce((s, r) => s + r.rep, 0);
-  const gEl = eligibleAssetIds(fs);
-  const gElSet = new Set(gEl);
-  const gProg = horasProgramadas(gEl);
-  const gDownEl = fs.filter((f) => isStop(f) && gElSet.has(f.asset_id)).reduce((s, f) => s + downtimeOf(f), 0);
-  const gOper = Math.max(0, gProg - gDownEl);
-  const gStopsEl = fs.filter((f) => isStop(f) && gElSet.has(f.asset_id)).length;
-
-  // Confiabilidad por activo
-  const downsPos = assetRows.map((r) => r.down).filter((d) => d > 0).sort((a, b) => a - b);
-  const hiN = CRIT_MIN_FALLAS;
-  const hiD = downsPos.length ? downsPos[Math.floor(downsPos.length / 2)] : 0;
-
-  const relAssets: RelAssetRow[] = assetRows.map((r) => {
-    const elig = r.stops >= MIN_FAILURES_MTBF;
-    const prog = workingHours(schedOf({ asset_id: r.a.id }), f0, t0);
-    const oper = elig ? Math.max(0, prog - r.down) : null;
-    const B = r.mtbf;
-    const lam = elig && oper ? r.stops / oper : null;
-    const Rt = B ? Math.exp(-T_MISION / B) : null;
-    const obs: string[] = [];
-    if (r.stops === 0) obs.push('Sin fallas con detención: no aplica MTBF');
-    else if (r.stops < MIN_FAILURES_MTBF) obs.push('Solo 1 falla con detención: MTBF no confiable');
-    else if (r.stops < 5) obs.push(`Solo ${r.stops} fallas con detención: estimación orientativa`);
-    const abiertas = r.x.filter((f) => isStop(f) && !f.liberacion).length;
-    if (abiertas) obs.push(`${abiertas} detención(es) aún sin liberar (cuentan hasta hoy)`);
-    if (r.mttr === null && B !== null) obs.push('Sin reparación terminada: disponibilidad no calculable');
-    return {
-      ...r,
-      prog,
-      oper,
-      lam,
-      Rt,
-      disp: availability(B, r.mttr),
-      obs: obs.join('; '),
-      clasif: classifyCriticidad(r.n, r.down, hiN, hiD),
-    };
-  });
-
-  const relAreas: RelAreaRow[] = areaRows.map((ar) => {
-    const el = eligibleAssetIds(ar.x);
-    const elSet = new Set(el);
-    const prog = el.length ? horasProgramadas(el) : null;
-    const downEl = el.length ? ar.x.filter((f) => isStop(f) && elSet.has(f.asset_id)).reduce((s, f) => s + downtimeOf(f), 0) : null;
-    const oper = prog !== null && downEl !== null ? Math.max(0, prog - downEl) : null;
-    const stopsEl = el.length ? ar.x.filter((f) => isStop(f) && elSet.has(f.asset_id)).length : null;
-    const lam = oper && stopsEl !== null ? stopsEl / oper : null;
-    const Rt = ar.mtbf ? Math.exp(-T_MISION / ar.mtbf) : null;
-    const obs: string[] = [];
-    if (!ar.x.length) obs.push('Sin registros en el periodo');
-    else if (!el.length) obs.push('Ningún equipo con 2 o más fallas con detención: MTBF no confiable');
-    else if (stopsEl !== null && stopsEl < 5) obs.push(`${stopsEl} fallas con detención en ${el.length} equipo(s): estimación orientativa`);
-    if (ar.mtbf !== null && ar.mttr === null) obs.push('Sin reparación terminada: disponibilidad no calculable');
-    return {
-      ...ar,
-      elegibles: el.length,
-      prog,
-      oper,
-      stops_el: stopsEl,
-      lam,
-      Rt,
-      obs: obs.join('; '),
-    };
-  });
 
   // Preventivo
-  const hoy = localIsoDate(now);
+  const hoy = hoyLocalIso(now);
   const planRows: PlanReportRow[] = data.plans.map((p) => {
     const abiertas = data.work_orders.filter((w) => w.plan_id === p.id && w.estado !== 'completada');
     const ot = abiertas[0] ?? null;
@@ -416,6 +376,7 @@ export function computeReportModel(input: ReportInput): ReportModel {
     return {
       p,
       area: areaLabel(p.asset_id),
+      areaMadre: areaMadreLabel(p.asset_id),
       a: assetById.get(p.asset_id),
       freq: FREQ_LABELS[freq] ?? freq,
       sem,
@@ -431,13 +392,18 @@ export function computeReportModel(input: ReportInput): ReportModel {
     .filter((w) => w.tipo === 'preventivo' && inPeriod(w.creado))
     .sort((a, b) => a.creado.localeCompare(b.creado));
 
-  const prevArea: PrevAreaRow[] = areaOrder.map((an) => {
-    const pr = planRows.filter((r) => r.area === an);
-    const pw = prevWos.filter((w) => areaLabel(w.asset_id) === an);
+  // Intervenciones imprevistas sin plan: se cuentan en el área de su activo.
+  const intervSueltas = data.preventive_interventions.filter((i) => !i.plan_id && inPeriod(i.realizado_en));
+
+  const prevArea: PrevAreaRow[] = areaList.map((al) => {
+    const pr = planRows.filter((r) => keyOf(r.p.asset_id) === al.id);
+    const pw = prevWos.filter((w) => keyOf(w.asset_id) === al.id);
     const gen = pw.length;
     const comp = pw.filter((w) => w.estado === 'completada').length;
     return {
-      area: an,
+      areaId: al.id,
+      area: al.nombre,
+      areaMadre: al.madre,
       planes: pr.length,
       gen,
       comp,
@@ -446,7 +412,7 @@ export function computeReportModel(input: ReportInput): ReportModel {
       pend: pw.filter((w) => w.estado === 'pendiente').length,
       vencidos: pr.filter((r) => r.vencido).length,
       cumpl: gen ? comp / gen : null,
-      interv: pr.reduce((s, r) => s + r.interv.length, 0),
+      interv: pr.reduce((s, r) => s + r.interv.length, 0) + intervSueltas.filter((i) => keyOf(i.asset_id) === al.id).length,
     };
   });
 
@@ -482,6 +448,7 @@ export function computeReportModel(input: ReportInput): ReportModel {
     assetById,
     planById,
     areaLabel,
+    areaMadreLabel,
     isStop,
     downtimeOf,
     responseOf,
@@ -492,22 +459,15 @@ export function computeReportModel(input: ReportInput): ReportModel {
       fallas: fs.length,
       stops: fs.filter(isStop).length,
       activosConFallas: new Set(fs.map((f) => f.asset_id)).size,
-      elegibles: gEl.length,
+      elegibles: eligibleAssetIds(fs).length,
       mttr: gM,
       mtbf: gB,
       disp: gD,
       resp: gR,
-      down: gDown,
-      cost: gCost,
-      rep: gRep,
-      operElig: gOper,
-      lam: gOper ? gStopsEl / gOper : null,
-      Rt: gB ? Math.exp(-T_MISION / gB) : null,
+      down: fs.reduce((s, f) => s + downtimeOf(f), 0),
+      cost: [...costByFail.values()].reduce((s, v) => s + v, 0) + [...costByWo.values()].reduce((s, v) => s + v, 0),
+      rep: fs.reduce((s, f) => s + repFailOf(f.id), 0) + wsPeriod.reduce((s, w) => s + repWoOf(w.id), 0),
     },
-    relAssets,
-    relAreas,
-    hiN,
-    hiD,
     planRows,
     prevArea,
     primeraFalla,

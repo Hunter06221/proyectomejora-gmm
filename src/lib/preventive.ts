@@ -1,11 +1,12 @@
 import { esGestor, esMantencion, rolLabel } from './roles';
 import type { CostDoc, Failure, Plan, PlanFrequency, PreventiveIntervention, Profile, Role, WOStatus, WorkOrder } from './types';
 
-export const FRECUENCIAS: PlanFrequency[] = ['semanal', 'mensual', 'trimestral', 'semestral', 'anual', 'imprevistos'];
+export const FRECUENCIAS: PlanFrequency[] = ['semanal', 'mensual', 'bimensual', 'trimestral', 'semestral', 'anual', 'imprevistos'];
 
 export const FRECUENCIA_LABEL: Record<PlanFrequency, string> = {
   semanal: 'Semanal',
   mensual: 'Mensual',
+  bimensual: 'Bimensual',
   trimestral: 'Trimestral',
   semestral: 'Semestral',
   anual: 'Anual',
@@ -16,6 +17,7 @@ export const FRECUENCIA_LABEL: Record<PlanFrequency, string> = {
 export const FRECUENCIA_DIAS: Record<PlanFrequency, number> = {
   semanal: 7,
   mensual: 30,
+  bimensual: 60,
   trimestral: 90,
   semestral: 180,
   anual: 365,
@@ -44,6 +46,7 @@ export function normalizarFrecuencia(raw: string): PlanFrequency | null {
   if (!k) return null;
   if (k === 'semanal' || k === 'semana') return 'semanal';
   if (k === 'mensual' || k === 'mes') return 'mensual';
+  if (k === 'bimensual' || k === 'bimestral' || k === 'bimestre') return 'bimensual';
   if (k === 'trimestral' || k === 'trimestre') return 'trimestral';
   if (k === 'semestral' || k === 'semestre') return 'semestral';
   if (k === 'anual' || k === 'ano' || k === 'anio') return 'anual';
@@ -105,6 +108,7 @@ export function calcularProximaFecha(fechaBaseIso: string, freq: PlanFrequency):
   if (freq === 'imprevistos') return null;
   if (freq === 'semanal') return addDaysIso(fechaBaseIso, 7);
   if (freq === 'mensual') return addMonthsIso(fechaBaseIso, 1);
+  if (freq === 'bimensual') return addMonthsIso(fechaBaseIso, 2);
   if (freq === 'trimestral') return addMonthsIso(fechaBaseIso, 3);
   if (freq === 'semestral') return addMonthsIso(fechaBaseIso, 6);
   return addMonthsIso(fechaBaseIso, 12);
@@ -293,3 +297,6 @@ export function nombreResponsable(profileId: string | null | undefined, profiles
   const p = profiles.find((x) => x.id === profileId);
   return p ? etiquetaPerfil(p, profiles) : 'Sin asignar';
 }
+
+/** Número visible de una OT (OT- + primeros 8 caracteres del id). */
+export const numeroCortoOt = (id: string) => 'OT-' + id.replace(/-/g, '').slice(0, 8).toUpperCase();

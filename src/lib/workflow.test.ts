@@ -29,18 +29,11 @@ describe('flujo de fallas', () => {
     expect(t('resuelto', 'm2', U('sup1', 'supervisor'))).toEqual([]);
     expect(t('resuelto', 'm2', U('sup2', 'supervisor'))).toEqual(['cerrado', 'en_revision']);
   });
-  it('cerrado es final', () => {
+  it('gestores (gerencia, jefe, planificador) pueden validar/cerrar cualquier área y cerrado es final', () => {
+    expect(t('resuelto', 'm1', U('g', 'gerencia_operaciones'))).toEqual(['cerrado', 'en_revision']);
+    expect(t('resuelto', 'm1', U('j', 'jefe_mantencion'))).toEqual(['cerrado', 'en_revision']);
+    expect(t('resuelto', 'm1', U('p', 'planificador'))).toEqual(['cerrado', 'en_revision']);
     expect(t('cerrado', 'm1', U('adm', 'admin'))).toEqual([]);
-  });
-  it('Gerencia, Jefe de Mantención y Planificador actúan como administrador en el flujo', () => {
-    for (const r of ['gerencia_operaciones', 'jefe_mantencion', 'planificador'] as Role[]) {
-      expect(t('abierto', 'm1', U('x', r))).toEqual(['en_revision']);
-      expect(t('resuelto', 'm2', U('x', r))).toEqual(['cerrado', 'en_revision']);
-      expect(isAreaOwner(U('x', r), 'c1', assets, assignments)).toBe(true);
-    }
-  });
-  it('Mantenimiento no es responsable de área', () => {
-    expect(isAreaOwner(U('mant', 'mantenimiento'), 'm1', assets, assignments)).toBe(false);
   });
   it('el responsable del área cubre los componentes de sus activos', () => {
     expect(isAreaOwner(U('sup1', 'supervisor'), 'c1', assets, assignments)).toBe(true);

@@ -1,10 +1,11 @@
 import { insert, list, remove, supabase, uid, update } from './db';
 import { esConsumible } from './inventory';
 import { registrarMovimiento } from './inventoryDb';
-import type { AssetStatus, CapexProject, CapexResource } from './types';
+import type { Asset, AssetStatus, CapexPhoto, CapexProject, CapexResource } from './types';
+import { useEffect, useState } from 'react';
 
-/** Mensaje claro cuando falta aplicar la migración 0015 (CAPEX) en Supabase. */
-const errMsg = (e: { message: string }, fn: string) => new Error(e.message.includes(fn) || /bucket/i.test(e.message) ? 'Falta aplicar la migración 0015 (Proyecciones CAPEX) en Supabase.' : e.message);
+/** Mensaje claro cuando falta aplicar la migración 0019 (CAPEX) en Supabase. */
+const errMsg = (e: { message: string }, fn: string) => new Error(e.message.includes(fn) || /bucket/i.test(e.message) ? 'Falta aplicar la migración 0019 (Proyecciones CAPEX) en Supabase.' : e.message);
 
 /**
  * Retira un recurso de bodega para el proyecto: repuestos e insumos descuentan stock (consumo en el kardex);
@@ -41,25 +42,34 @@ export async function devolverRecurso(r: CapexResource, nota: string, autor: str
 }
 
 /** Ejecuta el reemplazo: el equipo antiguo queda desincorporado o fuera de servicio, ambos quedan enlazados y el nuevo con Tag/QR pendiente. */
-export async function ejecutarReemplazo(p: CapexProject, estadoAntiguo: AssetStatus, nuevoId: string): Promise<void> {
+export async function ejecutarReemplazo(p: CapexProject, estadoAntiguo: AssetStatus, nuevoId: string, nuevoActivo?: Asset | null): Promise<string> {
   if (supabase) {
-    const { error } = await supabase.rpc('capex_ejecutar_reemplazo', { p_project_id: p.id, p_old_status: estadoAntiguo, p_new_asset_id: nuevoId });
+    // Atómico: si viene `nuevoActivo`, la base de datos lo crea dentro de la misma transacción del reemplazo (sin activos huérfanos).
+    const { replaced_by_asset_id: _a, replaces_asset_id: _b, qr_pendiente: _q, ...datos } = nuevoActivo ?? ({} as Asset);
+    const { data, error } = await supabase.rpc('capex_ejecutar_reemplazo', {
+      p_project_id: p.id, p_old_status: estadoAntiguo, p_new_asset_id: nuevoId, p_new_asset: nuevoActivo ? { ...datos, id: nuevoId } : null,
+    });
     if (error) throw errMsg(error, 'capex_ejecutar_reemplazo');
-    return;
+    return (data as string) ?? nuevoId;
+  }
+  if (nuevoActivo) {
+    if ((await list('areas')).some((a) => a.parent_id === nuevoActivo.area_id)) throw new Error('Esa área agrupa subáreas; elige una subárea para el activo nuevo.');
+    await insert('assets', { ...nuevoActivo, id: nuevoId, estado: 'operativo' });
   }
   await update('assets', p.asset_id!, { estado: estadoAntiguo, replaced_by_asset_id: nuevoId });
   await update('assets', nuevoId, { replaces_asset_id: p.asset_id, qr_pendiente: true });
   await update('capex_projects', p.id, { replacement_asset_id: nuevoId });
+  return nuevoId;
 }
 
-/** Sube una foto (data URL ya comprimida) al bucket capex-photos y devuelve su dirección pública. En modo demo queda tal cual. */
+/** Sube una foto (data URL ya comprimida) al bucket privado capex-photos y devuelve su ruta. En modo demo queda tal cual. */
 export async function subirFotoCapex(projectId: string, dataUrl: string): Promise<string> {
   if (!supabase) return dataUrl;
   const blob = await (await fetch(dataUrl)).blob();
   const path = `${projectId}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
   const { error } = await supabase.storage.from('capex-photos').upload(path, blob, { contentType: 'image/jpeg' });
   if (error) throw errMsg(error, 'capex-photos');
-  return supabase.storage.from('capex-photos').getPublicUrl(path).data.publicUrl;
+  return path; // bucket privado: se muestra con enlace firmado (useFotosCapex)
 }
 
 /** Máximo por archivo de documento (cotización, OC, factura). */
@@ -92,12 +102,36 @@ export async function guardarRecurso(r: CapexResource): Promise<void> {
   await update('capex_resources', r.id, { descripcion, categoria, unidad, cantidad_planificada, costo_unitario_est, costo_unitario_real, proveedor, nota });
 }
 
-/** Elimina un proyecto y todo lo suyo (tareas, recursos, documentos, fotos y notas). Lo retirado de bodega debe devolverse antes. */
-export async function eliminarProyecto(p: CapexProject, resources: CapexResource[]): Promise<void> {
-  if (resources.some((r) => r.project_id === p.id && r.estado !== 'planificado')) throw new Error('Devuelve primero a bodega los recursos retirados o usados de este proyecto.');
-  if (!supabase) {
-    const tabs = ['capex_tasks', 'capex_resources', 'capex_docs', 'capex_photos', 'capex_notes'] as const;
-    for (const t of tabs) for (const x of (await list(t)).filter((y) => y.project_id === p.id)) await remove(t, x.id);
-  }
-  await remove('capex_projects', p.id); // en Supabase lo demás se borra en cascada
+/** Marca un activo nuevo como etiquetado (quita la alerta Tag/QR pendiente). Solo gestores (la BD lo exige). */
+export async function marcarEtiquetado(assetId: string): Promise<void> {
+  await update('assets', assetId, { qr_pendiente: false });
+}
+
+const esRutaStorage = (u: string) => !/^(data:|blob:|https?:)/.test(u);
+
+/**
+ * Fotos CAPEX en bucket privado: devuelve las mismas fotos con `url` reemplazada por un enlace firmado (1 h).
+ * En modo demo o con data URL se devuelven tal cual.
+ */
+export function useFotosCapex(fotos: CapexPhoto[]): CapexPhoto[] {
+  const [firmas, setFirmas] = useState<Record<string, string>>({});
+  const rutas = fotos.map((f) => f.url).filter(esRutaStorage).sort().join('|');
+  useEffect(() => {
+    if (!supabase || !rutas) return;
+    let vivo = true;
+    const lista = rutas.split('|');
+    void supabase.storage.from('capex-photos').createSignedUrls(lista, 3600).then(({ data }) => {
+      if (!vivo || !data) return;
+      const m: Record<string, string> = {};
+      data.forEach((d, i) => { if (d.signedUrl) m[d.path ?? lista[i]] = d.signedUrl; });
+      setFirmas(m);
+    });
+    return () => { vivo = false; };
+  }, [rutas]);
+  return fotos.map((f) => (esRutaStorage(f.url) && supabase ? { ...f, url: firmas[f.url] ?? '' } : f));
+}
+
+/** Borra el archivo de una foto CAPEX (mejor esfuerzo). */
+export async function borrarFotoCapex(url: string) {
+  if (supabase && esRutaStorage(url)) await supabase.storage.from('capex-photos').remove([url]).catch(() => undefined);
 }

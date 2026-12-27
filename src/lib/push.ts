@@ -7,10 +7,20 @@ const standalone = () => window.matchMedia('(display-mode: standalone)').matches
 const b64 = (s: string) => { const p = '='.repeat((4 - (s.length % 4)) % 4); const r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, (c) => c.charCodeAt(0)); };
 
 /** Llama a la función send-push (Supabase) y devuelve su respuesta o el motivo del error. */
-async function call(body: Record<string, unknown>): Promise<{ data?: Record<string, unknown>; error?: string }> {
+async function call(body: Record<string, unknown>): Promise<{ data?: Record<string, unknown>; error?: string; status?: number }> {
   const { data, error } = await supabase!.functions.invoke('send-push', { body });
-  if (error) { let m = error.message; if ('context' in error) m = (await (error as { context: Response }).context.json().catch(() => null))?.error ?? m; return { error: m }; }
+  if (error) {
+    const ctx = 'context' in error ? (error as { context: Response }).context : undefined;
+    let m = error.message;
+    if (ctx) m = (await ctx.clone().json().catch(() => null))?.error ?? m;
+    return { error: m, status: ctx?.status };
+  }
   return data?.error ? { error: String(data.error) } : { data };
+}
+
+/** Registro de diagnóstico: solo acción, evento, estado HTTP y motivo. Nunca tokens ni claves. */
+function logPushIssue(action: string, event: unknown, r: { error?: string; status?: number }) {
+  console.warn(JSON.stringify({ src: 'gmm-push', action, event: event ?? null, status: r.status ?? null, error: r.error ?? null, at: new Date().toISOString() }));
 }
 
 export async function pushState(): Promise<PushState> {
@@ -38,7 +48,14 @@ export async function enablePush(): Promise<string | null> {
 
 /** Si el dispositivo ya está suscrito, lo asocia al usuario que acaba de ingresar (puede haber cambiado de cuenta). */
 export async function syncPush() {
-  try { if ((await pushState()) !== 'on') return; const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (sub) await call({ action: 'subscribe', subscription: sub.toJSON(), user_agent: navigator.userAgent }); } catch { /* sin red */ }
+  try {
+    if ((await pushState()) !== 'on') return;
+    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+    if (sub) {
+      const r = await call({ action: 'subscribe', subscription: sub.toJSON(), user_agent: navigator.userAgent });
+      if (r.error) logPushIssue('subscribe', null, r);
+    }
+  } catch { /* sin red */ }
 }
 
 export async function disablePush() {
@@ -53,11 +70,18 @@ export async function deviceCounts(): Promise<Record<string, number> | null> {
   if (!supabase) return null;
   try {
     const r = await call({ action: 'devices' });
-    return r.error || !r.data ? null : (r.data.devices as Record<string, number>);
-  } catch { return null; }
+    if (r.error || !r.data) {
+      logPushIssue('devices', null, r.error ? r : { error: 'respuesta vacía' });
+      return null;
+    }
+    return r.data.devices as Record<string, number>;
+  } catch (e) {
+    logPushIssue('devices', null, { error: e instanceof Error ? e.message : String(e) });
+    return null;
+  }
 }
 
-/** Pide enviar por push los avisos preventivos nuevos de la bandeja (la función los marca para no repetir). No bloquea. */
+/** Pide enviar por push los avisos preventivos pendientes de la bandeja (send-push respeta el horario 07:00–20:00 y no repite envíos). No bloquea. */
 export function dispatchPreventivePush() {
   if (!supabase) return;
   void call({ action: 'dispatch-preventive' }).catch(() => {});
@@ -66,5 +90,11 @@ export function dispatchPreventivePush() {
 /** Avisa a los demás de un evento (la función decide los destinatarios). No bloquea ni falla la acción del usuario. */
 export function notifyEvent(body: { event: 'failure_created' | 'status_changed' | 'case_assigned' | 'area_assigned'; failure_id?: string; feedback_id?: string; assignment_id?: string }) {
   if (!supabase) return;
-  void call({ action: 'notify', ...body }).catch(() => {});
+  void call({ action: 'notify', ...body })
+    .then((r) => {
+      if (r.error) return logPushIssue('notify', body.event, r);
+      const d = r.data ?? {};
+      if (Number(d.failed ?? 0) > 0) logPushIssue('notify', body.event, { error: 'entregas fallidas: ' + String(d.failed) });
+    })
+    .catch((e) => logPushIssue('notify', body.event, { error: e instanceof Error ? e.message : String(e) }));
 }

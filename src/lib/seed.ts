@@ -21,12 +21,16 @@ export function mapStatus(estado: string, diagnostico: string): Asset['estado'] 
   return diagnostico.toLowerCase().includes('desincorporado') ? 'desincorporado' : 'fuera_servicio';
 }
 
+/** Áreas que cuelgan de "Cristales". */
+const CRISTALES_SUB = ['Corte', 'Pulido', 'Destaje', 'Impresión', 'Horno'];
+
 export function buildSeed() {
   const rows = parseInventory(csv);
-  const areas: Area[] = [...new Set(rows.map((r) => r.area))].map((nombre) => ({ id: `area-${slug(nombre)}`, nombre }));
+  const areas: Area[] = [...new Set(rows.map((r) => r.area))].map((nombre) => ({ id: `area-${slug(nombre)}`, nombre, parent_id: CRISTALES_SUB.includes(nombre) ? 'area-cristales' : null }));
+  areas.push({ id: 'area-cristales', nombre: 'Cristales', parent_id: null });
   const people = [...new Set(rows.map((r) => r.responsable).filter(Boolean))];
   const profiles: Profile[] = [
-    { id: 'u-admin', nombre: 'Administrador GMM', email: 'admin@glasstech.cl', rol: 'admin' },
+    { id: 'u-admin', nombre: 'Administrador GMM', email: 'admin@glasstech.cl', rol: 'admin', aprueba_solped: true, aprueba_oc: true },
     { id: 'u-mant', nombre: 'Equipo Mantenimiento', email: 'mantenimiento@glasstech.cl', rol: 'mantenimiento' },
     ...people.map((nombre) => ({ id: `u-${slug(nombre)}`, nombre, email: `${slug(nombre)}@glasstech.cl`, rol: 'supervisor' as const })),
   ];

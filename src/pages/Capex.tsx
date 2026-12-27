@@ -4,24 +4,28 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Download, Plus, QrCode, SlidersHorizontal } from 'lucide-react';
 import { useApp } from '../lib/app';
 import { capexMissing, uid } from '../lib/db';
-import { descargarExcel } from '../lib/inventoryDb';
+import { descargarExcel } from '../lib/inventoryExcel';
+import { hojasCapex } from '../lib/capexExcel';
+import { hoyLocalIso } from '../lib/preventive';
+import { areaLabel, areaOptions } from '../lib/areas';
 import {
-  CAPEX_ESTADO, CAPEX_PRIORIDAD, CAPEX_TIPO, ESTADOS, PRIORIDADES, TIPOS, aniosDisponibles, avanceTareas, clp, filtrarCapex, hojasCapex, proyectoEnBlanco,
+  CAPEX_ESTADO, CAPEX_PRIORIDAD, CAPEX_TIPO, ESTADOS, PRIORIDADES, TIPOS, aniosDisponibles, avanceTareas, clp, filtrarCapex, proyectoEnBlanco,
   qrPendientes, resumenCapex, sumaDocs, DOC_EJECUTADO, type FiltroCapex,
 } from '../lib/capex';
 import { Badge, assetLabel } from '../lib/ui';
 import CapexProjectForm from '../components/capex/CapexProjectForm';
 import type { CapexProject } from '../lib/types';
-import { esGestor } from '../lib/roles';
+import { permisosCapex, anioActualChile } from '../lib/capex';
 
-const hoyISO = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
 
 /** Proyecciones CAPEX: cartera anual de inversiones de capital de Mantención, separada del OPEX de fallas. */
 export default function Capex() {
   const { data, me, can } = useApp();
   const nav = useNavigate();
-  const isMant = esGestor(me?.rol); // editar CAPEX: administradores y Planificador
-  const actual = new Date().getFullYear();
+  const perm = permisosCapex(me?.rol);
+  const isMant = perm.proyecto; // crear/editar proyectos CAPEX: solo los 4 gestores
+  const actual = anioActualChile();
   // Filtros en la dirección (?anio=2027&tipo=overhaul…): así el Dashboard enlaza directo y al volver de una ficha se conservan.
   const [sp, setSp] = useSearchParams();
   const anioP = sp.get('anio');
@@ -37,7 +41,7 @@ export default function Capex() {
 
   const { capex_projects: ps, capex_tasks: ts, capex_resources: rs, capex_docs: ds } = data;
   const delAnio = ps.filter((p) => f.anio === 'todos' || p.anio === f.anio);
-  const shown = filtrarCapex(ps, f, data.assets);
+  const shown = filtrarCapex(ps, f, data.assets, data.areas);
   const k = resumenCapex(delAnio, ts, rs, ds);
   const qr = qrPendientes(data.assets);
   const extras = [f.area, f.tipo, f.prioridad].filter(Boolean).length;
@@ -46,7 +50,7 @@ export default function Capex() {
   const etiqueta = f.anio === 'todos' ? 'todos los años' : String(f.anio);
 
   const exportar = () => {
-    const hoy = hoyISO();
+    const hoy = hoyLocalIso();
     void descargarExcel(`gmm-capex-${f.anio}-${hoy}.xlsx`, hojasCapex(`Plan CAPEX · ${etiqueta}${shown.length !== delAnio.length ? ' (filtrado)' : ''}`, shown, ts, rs, ds,
       { areas: data.areas, assets: data.assets, profiles: data.profiles, items: data.inventory_items }, hoy));
   };
@@ -55,11 +59,11 @@ export default function Capex() {
     <>
       <Top><h1>Proyecciones CAPEX</h1>
         <div className="row">
-          {!capexMissing && shown.length > 0 && <button className="btn sec" onClick={exportar} title="Descarga el plan del año (Resumen, Proyectos, Tareas, Recursos y Documentos)"><Download size={16} />Exportar Excel</button>}
+          {perm.exportar && !capexMissing && shown.length > 0 && <button className="btn sec" onClick={exportar} title="Descarga el plan del año (Resumen, Proyectos, Tareas, Recursos y Documentos)"><Download size={16} />Exportar Excel</button>}
           {isMant && !capexMissing && <button className="btn accent" onClick={() => setNuevo(proyectoEnBlanco(uid(), f.anio === 'todos' ? actual : f.anio, me?.id ?? null))}><Plus size={16} />Nuevo proyecto CAPEX</button>}
         </div>
       </Top>
-      {capexMissing && <div className="alert" style={{ marginBottom: 16 }}>Proyecciones CAPEX aún no está habilitado en la base de datos: falta aplicar la migración <b>0015_capex.sql</b> en Supabase. El resto de la App funciona igual.</div>}
+      {capexMissing && <div className="alert" style={{ marginBottom: 16 }}>Proyecciones CAPEX aún no está habilitado en la base de datos: falta aplicar la migración <b>0019_capex.sql</b> en Supabase. El resto de la App funciona igual.</div>}
       {qr.length > 0 && <div className="alert red" style={{ marginBottom: 16 }}><QrCode size={14} /> <b>Tag/QR pendiente</b> en {qr.length} activo(s) nuevo(s) de un reemplazo: {qr.map((a, i) => <span key={a.id}>{i > 0 && ', '}<Link to={`/activos/${a.id}#qr`}>{a.tag || 'S/TAG'} · {a.tipo}</Link></span>)}. Genera e imprime su etiqueta para empezar su historial.</div>}
 
       <div className="card row inv-filtros" style={{ marginBottom: 16 }}>
@@ -70,7 +74,7 @@ export default function Capex() {
         <button type="button" className="btn ghost sm" aria-expanded={mas} onClick={() => setMas(!mas)}><SlidersHorizontal size={14} />{mas ? 'Menos filtros' : 'Más filtros'}{extras > 0 && ` (${extras})`}</button>
         {mas && <>
           <select style={{ maxWidth: 200 }} value={f.tipo} onChange={(e) => setF('tipo', e.target.value)}><option value="">Todos los tipos</option>{TIPOS.map((t) => <option key={t} value={t}>{CAPEX_TIPO[t]}</option>)}</select>
-          <select style={{ maxWidth: 200 }} value={f.area} onChange={(e) => setF('area', e.target.value)}><option value="">Todas las áreas</option>{data.areas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}</select>
+          <select style={{ maxWidth: 200 }} value={f.area} onChange={(e) => setF('area', e.target.value)}><option value="">Todas las áreas</option>{areaOptions(data.areas).map((o) => <option key={o.area.id} value={o.area.id}>{areaLabel(o)}</option>)}</select>
           <select style={{ maxWidth: 160 }} value={f.prioridad} onChange={(e) => setF('prioridad', e.target.value)}><option value="">Toda prioridad</option>{PRIORIDADES.map((t) => <option key={t} value={t}>{CAPEX_PRIORIDAD[t][0]}</option>)}</select>
           {extras > 0 && <button type="button" className="btn ghost sm" onClick={() => setSp((p) => { const n = new URLSearchParams(p); ['area', 'tipo', 'prioridad'].forEach((x) => n.delete(x)); return n; }, { replace: true })}>Limpiar</button>}
         </>}

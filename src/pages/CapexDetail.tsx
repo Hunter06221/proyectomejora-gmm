@@ -1,10 +1,9 @@
 import { Top } from '../components/Brand';
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useApp } from '../lib/app';
 import { capexMissing } from '../lib/db';
 import { CAPEX_ESTADO, CAPEX_PRIORIDAD, CAPEX_TIPO, DOC_EJECUTADO, avanceTareas, clp, respaldoActivo, sumaDocs, usoPresupuesto, valorRecursoBodega } from '../lib/capex';
-import { eliminarProyecto } from '../lib/capexDb';
 import { useValorFallas } from '../lib/inventoryDb';
 import { AssetBadge, Badge, assetLabel, fmtDate, hrs } from '../lib/ui';
 import CapexProjectForm from '../components/capex/CapexProjectForm';
@@ -13,19 +12,21 @@ import CapexResources from '../components/capex/CapexResources';
 import CapexDocs from '../components/capex/CapexDocs';
 import { CapexNotes, CapexPhotos } from '../components/capex/CapexEvidence';
 import CapexReplacement from '../components/capex/CapexReplacement';
-import { esGestor } from '../lib/roles';
+import { permisosCapex } from '../lib/capex';
+import { update } from '../lib/db';
 
 /** Ficha de un proyecto CAPEX: cabecera, respaldo histórico del activo, presupuesto y documentos, tareas, recursos, fotos, bitácora y reemplazo. */
 export default function CapexDetail() {
   const { id } = useParams();
   const { data, can, me, reloadTables } = useApp();
-  const nav = useNavigate();
   const valor = useValorFallas();
   const [editing, setEditing] = useState(false);
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const p = data.capex_projects.find((x) => x.id === id);
-  if (!p) return <div className="muted">{capexMissing ? 'Falta aplicar la migración 0015 (Proyecciones CAPEX) en Supabase.' : 'Proyecto no encontrado.'} <Link to="/capex">Volver</Link></div>;
-  const edit = esGestor(me?.rol); // Mantenimiento ve CAPEX solo en lectura
+  if (!p) return <div className="muted">{capexMissing ? 'Falta aplicar la migración 0019 (Proyecciones CAPEX) en Supabase.' : 'Proyecto no encontrado.'} <Link to="/capex">Volver</Link></div>;
+  const perm = permisosCapex(me?.rol, p);
+  const edit = perm.proyecto; // editar cabecera, estado y presupuesto: solo gestores
+  const ejec = perm.ejecucion; // tareas, fotos, bitácora y recursos: gestores, y Mantenimiento en proyecto activo
   const asset = data.assets.find((a) => a.id === p.asset_id);
   const area = data.areas.find((a) => a.id === (p.area_id ?? asset?.area_id));
   const who = (pid: string | null) => data.profiles.find((x) => x.id === pid)?.nombre ?? '—';
@@ -38,18 +39,21 @@ export default function CapexDetail() {
   const hist = asset ? respaldoActivo(asset.id, data.failures, data.cost_docs, valor) : null;
   const verInv = can('mantenimiento');
 
-  const borrar = async () => {
-    if (!window.confirm(`¿Eliminar definitivamente el proyecto «${p.titulo}» con sus tareas, recursos, documentos, fotos y notas?\n\nEsta acción no se puede deshacer.`)) return;
+  const cancelar = async () => {
+    if (!window.confirm(`¿Pasar el proyecto «${p.titulo}» a «Cancelado»?
+
+Los proyectos CAPEX no se eliminan: queda en la cartera como cancelado para conservar el historial.`)) return;
     setErr(''); setBusy(true);
-    try { await eliminarProyecto(p, data.capex_resources); await reloadTables(['capex_projects', 'capex_tasks', 'capex_resources', 'capex_docs', 'capex_photos', 'capex_notes']); nav(`/capex?anio=${p.anio}`); }
-    catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo eliminar.'); setBusy(false); }
+    try { await update('capex_projects', p.id, { estado: 'cancelado' }); await reloadTables(['capex_projects']); }
+    catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo cancelar.'); } finally { setBusy(false); }
   };
 
   return (
     <>
       <Top low><div><Link to={`/capex?anio=${p.anio}`}>← Proyecciones CAPEX</Link><h1>{p.titulo}</h1></div>
         <div className="row"><Badge t={String(p.anio)} /><Badge t={CAPEX_TIPO[p.tipo]} c="info" /><Badge t={CAPEX_PRIORIDAD[p.prioridad][0]} c={CAPEX_PRIORIDAD[p.prioridad][1]} /><Badge t={CAPEX_ESTADO[p.estado][0]} c={CAPEX_ESTADO[p.estado][1]} /></div></Top>
-      {edit && <div className="row" style={{ marginBottom: 12 }}><button className="btn sec sm" onClick={() => setEditing(!editing)}>{editing ? 'Cerrar edición' : 'Editar'}</button><button className="btn danger sm" disabled={busy} onClick={() => void borrar()}>Eliminar</button></div>}
+      {edit && <div className="row" style={{ marginBottom: 12 }}><button className="btn sec sm" onClick={() => setEditing(!editing)}>{editing ? 'Cerrar edición' : 'Editar'}</button>{p.estado !== 'cancelado' && <button className="btn danger sm" disabled={busy} onClick={() => void cancelar()}>Cancelar proyecto</button>}</div>}
+      {!perm.proyecto && <p className="muted" style={{ marginBottom: 12 }}>{ejec ? 'Puedes registrar la ejecución (tareas, fotos, bitácora y recursos de bodega). Proyecto, presupuesto y documentos los gestionan los gestores.' : 'Solo lectura.'}</p>}
       {err && <div className="alert red" style={{ marginBottom: 12 }}>{err}</div>}
       {editing && <CapexProjectForm key={p.actualizado} p={p} onDone={() => setEditing(false)} />}
 
@@ -88,12 +92,12 @@ export default function CapexDetail() {
         {av != null && <div style={{ marginTop: 12 }}><div className="row"><span className="muted">Avance de tareas</span><div className="sp" /><b>{av}%</b></div><div className="bar"><i style={{ width: `${av}%` }} /></div></div>}
       </div>
 
-      {p.tipo === 'reemplazo' && <CapexReplacement key={p.asset_id ?? ''} p={p} edit={edit} />}
-      <CapexDocs p={p} edit={edit} />
-      <CapexTasks p={p} edit={edit} />
-      <CapexResources p={p} edit={edit} />
-      <CapexPhotos p={p} edit={edit} />
-      <CapexNotes p={p} edit={edit} />
+      {p.tipo === 'reemplazo' && <CapexReplacement key={p.asset_id ?? ''} p={p} edit={perm.reemplazo && p.estado !== 'cancelado'} />}
+      <CapexDocs p={p} edit={perm.documentos} />
+      <CapexTasks p={p} edit={ejec} />
+      <CapexResources p={p} edit={ejec} puedeDevolverCerrado={perm.devolverCerrado} />
+      <CapexPhotos p={p} edit={ejec} />
+      <CapexNotes p={p} edit={ejec} />
     </>
   );
 }

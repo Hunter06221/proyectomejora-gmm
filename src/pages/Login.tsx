@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useApp } from '../lib/app';
 import { isDemo } from '../lib/db';
-import { ABRIR_INSTALAR } from '../components/InstallGuide';
 import { rolLabel } from '../lib/roles';
+import { ABRIR_INSTALAR } from '../components/InstallGuide';
 
 export default function Login() {
   const { signIn, resetPassword, data } = useApp();

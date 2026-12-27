@@ -11,8 +11,10 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",
-    "fflate": "^0.8.4",
+    "fflate": "0.8.4",
     "idb": "^8.0.4",
+    "jspdf": "3.0.4",
+    "jspdf-autotable": "5.0.2",
     "jsqr": "^1.4.0",
     "lucide-react": "^1.64.0",
     "qrcode": "^1.5.4",

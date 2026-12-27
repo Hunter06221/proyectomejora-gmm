@@ -1,5 +1,6 @@
+import { textoSeguro } from './inventoryExcel';
 import { describe, expect, it } from 'vitest';
-import { hojaLevantamiento, leerLevantamiento, lineasDeFalla, opcionesParaFalla, planificarImportacion, rackTexto, repuestosEditables, ubicacion, valorPorFalla, vincular, zonaExcel, parseZona } from './inventory';
+import { hojaLevantamiento, leerLevantamiento, lineasDeFalla, opcionesParaFalla, planificarImportacion, rackTexto, repuestosEditables, ubicacion, valorPorFalla, vincular, zonaExcel, parseZona, semaforo, superaStock, cantidadReposicion, stockBajo, enlaceReposicion } from './inventory';
 import { esTablaFaltante } from './db';
 import type { InventoryItem, InventoryMovement } from './types';
 
@@ -118,5 +119,41 @@ describe('Exportar Excel en el formato de la plantilla', () => {
     expect(a.data).toMatchObject({ lugar: 'Taller', rack: 'A', nivel: 'Estante 2', area: 'Templado', asset_tag: 'HT-01', umbral_rojo: 2, umbral_amarillo: 4, valor_unitario: 1500 });
     expect(b).toMatchObject({ codigo: 'HER-MAN-0001', provisional: true });
     expect(b.data).toMatchObject({ tipo: 'Herramienta', lugar: 'Bodega', rack: 'Zona B Rack 3' });
+  });
+});
+
+describe('Fase 3 · correcciones y decisiones aprobadas', () => {
+  it('semáforo acepta numeric entregado como texto por PostgREST', () => {
+    expect(semaforo('2' as unknown as number, '2.00' as unknown as number, '5' as unknown as number)).toBe('rojo');
+    expect(semaforo('3.5' as unknown as number, '2' as unknown as number, '5' as unknown as number)).toBe('amarillo');
+    expect(semaforo('12.50' as unknown as number, null, null)).toBe('gris');
+  });
+  it('cantidad mayor al stock queda bloqueada (stock nunca negativo)', () => {
+    expect(superaStock(3, 2)).toBe(true);
+    expect(superaStock(2, '2.00' as unknown as number)).toBe(false);
+    expect(superaStock(1, 2)).toBe(false);
+  });
+  it('repuestos de una falla: mantenimiento solo con la falla abierta; gestores siempre; supervisor nunca', () => {
+    expect(repuestosEditables('abierto', 'mantenimiento')).toBe(true);
+    expect(repuestosEditables('en_revision', 'mantenimiento')).toBe(true);
+    expect(repuestosEditables('resuelto', 'mantenimiento')).toBe(false);
+    expect(repuestosEditables('cerrado', 'mantenimiento')).toBe(false);
+    for (const r of ['admin', 'gerencia_operaciones', 'jefe_mantencion', 'planificador'] as const) expect(repuestosEditables('cerrado', r)).toBe(true);
+    expect(repuestosEditables('abierto', 'supervisor')).toBe(false);
+  });
+  it('cantidad sugerida de reposición y enlace a SOLPED de abastecimiento', () => {
+    expect(cantidadReposicion({ stock: 1, umbral_rojo: 2, umbral_amarillo: 5 })).toBe(5);
+    expect(cantidadReposicion({ stock: 5, umbral_rojo: 2, umbral_amarillo: 5 })).toBe(1);
+    expect(cantidadReposicion({ stock: 0, umbral_rojo: null, umbral_amarillo: null })).toBe(1);
+    expect(stockBajo({ stock: 1, umbral_rojo: 2, umbral_amarillo: 5 })).toBe(true);
+    expect(stockBajo({ stock: 9, umbral_rojo: 2, umbral_amarillo: 5 })).toBe(false);
+    expect(enlaceReposicion('abc')).toBe('/compras/nueva?origen=stock&item=abc');
+  });
+  it('la exportación no escribe fórmulas desde texto', () => {
+    expect(textoSeguro('=HYPERLINK("http://x")')).toBe('\'=HYPERLINK("http://x")');
+    expect(textoSeguro('+1')).toBe("'+1");
+    expect(textoSeguro('@cmd')).toBe("'@cmd");
+    expect(textoSeguro('Rodamiento')).toBe('Rodamiento');
+    expect(textoSeguro(5)).toBe(5);
   });
 });

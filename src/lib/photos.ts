@@ -13,7 +13,7 @@ export async function uploadCommentPhotos(failureId: string, commentId: string, 
   }));
 }
 
-/** Sube fotos (data URL) de un comentario en una orden de trabajo. */
+/** Sube fotos (data URL) de un comentario de orden de trabajo (bucket failure-photos, carpeta wo/<ot>/). */
 export async function uploadWorkOrderCommentPhotos(workOrderId: string, commentId: string, dataUrls: string[]): Promise<string[]> {
   if (!supabase || !dataUrls.length) return dataUrls;
   return Promise.all(dataUrls.map(async (d, i) => {
@@ -25,7 +25,7 @@ export async function uploadWorkOrderCommentPhotos(workOrderId: string, commentI
   }));
 }
 
-/** Sube videos de un comentario en una orden de trabajo (mismo bucket y límites que fallas). */
+/** Sube videos de un comentario de orden de trabajo (mismo bucket y límites que fallas). */
 export async function uploadWorkOrderCommentVideos(workOrderId: string, commentId: string, videos: { blob: Blob }[]): Promise<string[]> {
   if (!videos.length) return [];
   if (!supabase) return Promise.all(videos.map((v) => blobToDataUrl(v.blob)));

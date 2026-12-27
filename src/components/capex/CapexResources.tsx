@@ -4,21 +4,21 @@ import { PackageMinus, PackagePlus, Trash2 } from 'lucide-react';
 import { useApp } from '../../lib/app';
 import { insert, inventoryMissing, remove, uid } from '../../lib/db';
 import { esConsumible, opcionesParaFalla, ubicacion } from '../../lib/inventory';
-import { RECURSO_ESTADO, clp, costoEstimadoRecurso, faltante, valorRecursoBodega } from '../../lib/capex';
+import { RECURSO_ESTADO, clp, parseMonto, costoEstimadoRecurso, faltante, valorRecursoBodega } from '../../lib/capex';
 import { devolverRecurso, guardarRecurso, retirarRecurso } from '../../lib/capexDb';
 import { Badge } from '../../lib/ui';
 import { SemaforoBadge } from '../../pages/Inventory';
 import type { CapexProject, CapexResource, InventoryItem } from '../../lib/types';
 
 const num = (n: number) => n.toLocaleString('es-CL', { maximumFractionDigits: 2 });
-const parse = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')));
+const parse = parseMonto;
 
 /**
  * Recursos del proyecto: ítems de bodega (inventario) y compras directas.
  * Un ítem de bodega parte «Planificado» (solo referencia, avisa si falta stock); al ejecutar se retira (repuestos/insumos descuentan stock en el kardex)
  * o se registra su uso (herramientas, instrumentos, EPP y equipos). Devolverlo crea el movimiento inverso: el stock vuelve y queda la huella.
  */
-export default function CapexResources({ p, edit }: { p: CapexProject; edit: boolean }) {
+export default function CapexResources({ p, edit, puedeDevolverCerrado = false }: { p: CapexProject; edit: boolean; puedeDevolverCerrado?: boolean }) {
   const { data, me, reloadTables } = useApp();
   const rs = data.capex_resources.filter((r) => r.project_id === p.id).sort((a, b) => a.creado.localeCompare(b.creado));
   const bodega = rs.filter((r) => r.origen === 'bodega'); const directas = rs.filter((r) => r.origen === 'compra_directa');
@@ -67,7 +67,8 @@ export default function CapexResources({ p, edit }: { p: CapexProject; edit: boo
     if (v == null) return;
     const n = parse(v);
     if (n == null || Number.isNaN(n) || n <= 0) return setErr('Indica una cantidad mayor que cero.');
-    if (n > it.stock && !window.confirm(`La cantidad (${num(n)} ${it.unidad}) supera el stock disponible de ${it.codigo} (${num(it.stock)}).\n\n¿Retirar igual? El stock quedará en ${num(it.stock - n)}.`)) return;
+    // El stock nunca queda negativo: si no alcanza, la base de datos rechaza el retiro y se muestra su mensaje.
+    if (n > it.stock) return setErr(`Stock insuficiente de ${it.codigo}: hay ${num(it.stock)} ${it.unidad} y se intentan retirar ${num(n)}.`);
     void run(() => retirarRecurso(r, n, '', me!.id, p), `Retirado: −${num(n)} ${it.unidad} de ${it.codigo}.`);
   };
   const devolver = (r: CapexResource) => {
@@ -134,10 +135,10 @@ export default function CapexResources({ p, edit }: { p: CapexProject; edit: boo
           <td data-label="Estado"><Badge t={RECURSO_ESTADO[r.estado][0]} c={RECURSO_ESTADO[r.estado][1]} /></td>
           <td>{edit && <div className="row" style={{ justifyContent: 'flex-end' }}>
             {r.estado === 'planificado' && it && <button className="btn sec sm" disabled={busy} onClick={() => retirar(r)}>{esConsumible(it.tipo) ? 'Retirar de bodega' : 'Registrar uso'}</button>}
-            {r.estado !== 'planificado' && <button className="btn ghost sm" disabled={busy} onClick={() => devolver(r)}>Devolver a bodega</button>}
+            {r.estado !== 'planificado' && (edit || puedeDevolverCerrado) && (p.estado !== 'completado' && p.estado !== 'cancelado' || puedeDevolverCerrado) && <button className="btn ghost sm" disabled={busy} onClick={() => devolver(r)}>Devolver a bodega</button>}
             {r.estado === 'planificado' && <button className="btn ghost sm" aria-label="Quitar del plan" disabled={busy} onClick={() => quitar(r)}><Trash2 size={14} /></button>}</div>}</td>
         </tr>; })}
-        {!bodega.length && <tr><td className="muted" colSpan={6}>Sin ítems de bodega.{inventoryMissing && ' (El inventario aún no está habilitado: falta la migración 0012.)'}</td></tr>}
+        {!bodega.length && <tr><td className="muted" colSpan={6}>Sin ítems de bodega.{inventoryMissing && ' (El inventario aún no está habilitado: falta la migración 0017.)'}</td></tr>}
       </tbody></table>
 
       <h3 style={{ marginTop: 16 }}>Compras directas ({directas.length})</h3>

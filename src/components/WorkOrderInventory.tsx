@@ -3,116 +3,97 @@ import { Link } from 'react-router-dom';
 import { Trash2 } from 'lucide-react';
 import { useApp } from '../lib/app';
 import { inventoryMissing } from '../lib/db';
-import { esConsumible, lineasDeFalla, opcionesParaFalla, ubicacion } from '../lib/inventory';
-
-const num = (n: number) => Number(Number(n).toFixed(3)).toLocaleString('es-CL');
-const clp = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
+import { esConsumible, lineasDeFalla, opcionesParaFalla, parseNum, superaStock, ubicacion } from '../lib/inventory';
+import { formatCLP, sumNum, toNum } from '../lib/format';
 import { quitarDeOrden, registrarMovimiento, useMovimientos } from '../lib/inventoryDb';
-import { Badge } from '../lib/ui';
+import { areaOfAsset } from '../lib/schedule';
+import { SemaforoBadge } from '../pages/Inventory';
 import type { InventoryMovement, WorkOrder } from '../lib/types';
+
+const clp = (n: unknown) => formatCLP(n);
+const num = (n: number) => n.toLocaleString('es-CL', { maximumFractionDigits: 2 });
 
 /**
  * Repuestos, insumos y herramientas utilizados en una orden de trabajo (mismo patrón que FailureInventory).
- * Suministro/Repuesto e Insumo/Consumible descuentan stock; herramientas, EPP e instrumentos solo se mencionan (uso).
- * Al quitar una línea se registra un movimiento inverso en el kardex y el stock vuelve.
+ * Repuestos e insumos descuentan stock ('consumo'); herramientas, EPP, instrumentos y equipos solo se mencionan ('uso').
+ * Quitar una línea registra un movimiento inverso en el kardex.
+ * `canEdit`: Mantención con la OT abierta, o un gestor si está completada. `cerrada`: Mantención con la OT completada (solo lectura).
  */
 export default function WorkOrderInventory({ wo, canEdit, cerrada = false }: { wo: WorkOrder; canEdit: boolean; cerrada?: boolean }) {
-  const { data, me, reloadTables } = useApp();
-  const { movs, loading, err: loadErr } = useMovimientos({ work_order_id: wo.id });
-  const [q, setQ] = useState('');
-  const [selId, setSelId] = useState('');
-  const [cant, setCant] = useState('1');
-  const [nota, setNota] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-
-  if (inventoryMissing) return null;
-
-  const asset = data.assets.find((a) => a.id === wo.asset_id);
+  const { data, me, can, reloadTables } = useApp();
+  const [q, setQ] = useState(''); const [itemId, setItemId] = useState(''); const [cant, setCant] = useState('1');
+  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const { movs: todos, loading, err: loadErr } = useMovimientos({ work_order_id: wo.id });
+  const movs = [...todos].sort((a, b) => a.creado.localeCompare(b.creado));
   const itemOf = (id: string) => data.inventory_items.find((i) => i.id === id);
-  const sel = itemOf(selId);
-  const { lista: opciones, total: totalOpc, relacionados } = opcionesParaFalla(data.inventory_items, q, wo.asset_id, asset?.area_id ?? null);
   const { consumos, usos } = lineasDeFalla(movs);
-  const valorDe = (m: InventoryMovement) => (m.valor_unitario == null ? 0 : -m.cantidad * m.valor_unitario);
-  const total = consumos.reduce((s, m) => s + valorDe(m), 0);
+  const valorDe = (m: InventoryMovement) => toNum(m.valor_unitario ?? 0) * -toNum(m.cantidad);
+  const total = sumNum(consumos, valorDe);
   const sinValor = consumos.some((m) => m.valor_unitario == null);
+  const opc = opcionesParaFalla(data.inventory_items, q, wo.asset_id, areaOfAsset(wo.asset_id, data.assets) ?? null);
+  const sel = itemOf(itemId);
+  const verFicha = can('mantenimiento');
 
   const agregar = async () => {
-    if (!sel || !me) return;
+    setErr('');
+    if (!sel) return setErr('Elige un ítem del inventario.');
     const consume = esConsumible(sel.tipo);
-    const n = consume ? Number(cant.replace(',', '.')) : 0;
-    if (consume && (!Number.isFinite(n) || n <= 0)) return setErr('Ingresa una cantidad mayor que cero.');
-    setErr(''); setBusy(true);
+    const n = parseNum(cant) ?? 0;
+    if (consume && !(n > 0)) return setErr('Indica la cantidad usada.');
+    if (consume && superaStock(n, sel.stock)) return setErr('La cantidad (' + num(n) + ' ' + sel.unidad + ') supera el stock disponible de ' + sel.codigo + ' (' + num(toNum(sel.stock)) + ' ' + sel.unidad + '). El stock no puede quedar negativo.');
+    if (!consume && usos.some((m) => m.item_id === sel.id)) return setErr('Esa herramienta ya está registrada en esta orden.');
+    setBusy(true);
     try {
-      await registrarMovimiento({
-        item_id: sel.id,
-        tipo: consume ? 'consumo' : 'uso',
-        cantidad: consume ? -n : 0,
-        failure_id: null,
-        work_order_id: wo.id,
-        valor_unitario: consume ? sel.valor_unitario : null,
-        nota: nota.trim(),
-        autor: me.id,
-      });
-      setSelId(''); setCant('1'); setNota('');
-      await reloadTables(['inventory_items']);
+      await registrarMovimiento({ item_id: sel.id, tipo: consume ? 'consumo' : 'uso', cantidad: consume ? -n : 0, failure_id: null, work_order_id: wo.id, valor_unitario: consume ? sel.valor_unitario : null, nota: 'OT preventiva', autor: me!.id });
+      setItemId(''); setQ(''); setCant('1'); await reloadTables(['inventory_items']);
     } catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo registrar.'); }
     finally { setBusy(false); }
   };
-
   const quitar = async (m: InventoryMovement) => {
-    if (!me) return;
-    setErr(''); setBusy(true);
+    const it = itemOf(m.item_id);
+    if (!window.confirm(m.tipo === 'consumo' ? '¿Quitar ' + (it?.codigo ?? 'el ítem') + ' de esta orden? Se devolverán ' + num(-m.cantidad) + ' ' + (it?.unidad ?? '') + ' al inventario.' : '¿Quitar ' + (it?.codigo ?? 'la herramienta') + ' de esta orden?')) return;
+    setBusy(true); setErr('');
     try {
-      await quitarDeOrden(m, me.id);
+      await quitarDeOrden(m, me!.id);
       await reloadTables(['inventory_items']);
-    } catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo quitar el ítem.'); }
-    finally { setBusy(false); }
+    } catch (e) { setErr(e instanceof Error ? e.message : 'No se pudo quitar.'); } finally { setBusy(false); }
   };
+  const nombre = (id: string) => { const i = itemOf(id); if (!i) return '—'; return <>{verFicha ? <Link to={'/inventario/' + i.id}><b>{i.codigo}</b></Link> : <b>{i.codigo}</b>} · {i.descripcion}</>; };
 
-  const lineas = [...consumos, ...usos];
   return (
-    <div className="card">
-      <h2>Repuestos / insumos y herramientas utilizadas</h2>
-      {loadErr && <div className="alert red">{loadErr}</div>}
-      {lineas.length ? <table className="stack labeled"><thead><tr><th>Ítem</th><th>Tipo</th><th>Ubicación</th><th style={{ textAlign: 'right' }}>Cantidad</th><th>Nota</th>{canEdit && <th />}</tr></thead><tbody>
-        {lineas.map((m) => {
-          const it = itemOf(m.item_id);
-          return <tr key={m.id}>
-            <td data-label="Ítem">{it ? <Link to={`/inventario/${it.id}`}><b>{it.codigo}</b> · {it.descripcion || it.categoria_particular}</Link> : '—'}</td>
-            <td data-label="Tipo"><Badge t={m.tipo === 'consumo' ? 'Repuesto / insumo' : 'Herramienta / equipo'} c={m.tipo === 'consumo' ? 'warn' : 'info'} /></td>
-            <td data-label="Ubicación">{it ? ubicacion(it) : '—'}</td>
-            <td data-label="Cantidad" style={{ textAlign: 'right' }}>{m.tipo === 'consumo' ? `${num(-m.cantidad)} ${it?.unidad ?? ''}` : 'Mencionado'}</td>
-            <td data-label="Nota">{m.nota || '—'}</td>
-            {canEdit && <td><button className="btn ghost sm" disabled={busy} title={m.tipo === 'consumo' ? 'Quitar de la OT (el stock vuelve al inventario)' : 'Quitar mención'} onClick={() => void quitar(m)}><Trash2 size={14} /></button></td>}
-          </tr>;
-        })}
-      </tbody></table> : <p className="muted">{loading ? 'Cargando…' : 'Sin repuestos ni herramientas registrados en esta orden.'}</p>}
+    <div className="card"><h2>Repuestos / insumos y herramientas utilizadas</h2>
+      {inventoryMissing && <div className="alert" style={{ marginTop: 12 }}>El inventario aún no está habilitado en la base de datos (falta aplicar la migración 0017).</div>}
+      {cerrada && <div className="alert" style={{ marginTop: 12 }}>La orden está completada: sus repuestos quedan solo de lectura. Si hay que corregirlos, pídeselo a un gestor.</div>}
+      {loadErr && <div className="alert red" style={{ marginTop: 12 }}>{loadErr}</div>}
+      <h3 style={{ marginTop: 12 }}>Repuestos e insumos (se descuentan del inventario)</h3>
+      {loading ? <p className="muted">Cargando…</p> : consumos.length ? <table className="stack labeled"><thead><tr><th>Ítem</th><th>Cantidad</th><th>Ubicación</th>{canEdit && <th />}</tr></thead><tbody>
+        {consumos.map((m) => { const i = itemOf(m.item_id); return <tr key={m.id}><td data-label="Ítem">{nombre(m.item_id)}</td><td data-label="Cantidad">{num(-m.cantidad)} {i?.unidad}</td><td data-label="Ubicación">{i ? ubicacion(i) : '—'}</td>{canEdit && <td><button className="btn ghost sm" disabled={busy} onClick={() => quitar(m)}><Trash2 size={14} />Quitar</button></td>}</tr>; })}
+      </tbody></table> : <p className="muted">Sin repuestos ni insumos registrados.</p>}
 
-      {cerrada && <p className="muted" style={{ marginTop: 8 }}>La orden está completada: solo un gestor puede modificar sus repuestos.</p>}
+      <h3 style={{ marginTop: 12 }}>Herramientas, instrumentos, EPP y equipos (solo mención)</h3>
+      {loading ? null : usos.length ? <ul style={{ margin: '8px 0', paddingLeft: 18 }}>{usos.map((m) => <li key={m.id} style={{ marginBottom: 4 }}>{nombre(m.item_id)} <span className="muted">({itemOf(m.item_id)?.tipo})</span>{canEdit && <> <button className="btn ghost sm" disabled={busy} onClick={() => quitar(m)}><Trash2 size={14} />Quitar</button></>}</li>)}</ul> : <p className="muted">Sin herramientas registradas.</p>}
 
-      {canEdit && <div className="form" style={{ marginTop: 12 }}>
-        <div className="grid g3">
-          <label className="f">Buscar en inventario<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Código, descripción, marca, N° parte…" /></label>
-          <label className="f">Ítem<select value={selId} onChange={(e) => { setSelId(e.target.value); setErr(''); }}>
-            <option value="">{data.inventory_items.length ? `— Selecciona (${totalOpc}${!q && relacionados ? `, ${relacionados} del equipo/área` : ''}) —` : '— Sin inventario cargado —'}</option>
-            {opciones.map((i) => <option key={i.id} value={i.id}>
-              {i.codigo} · {i.descripcion || i.categoria_particular}{i.asset_id === wo.asset_id ? ' ★ equipo' : asset?.area_id && i.area_id === asset.area_id ? ' · área' : ''} (stock {num(i.stock)} {i.unidad})
-            </option>)}
-          </select>{totalOpc > opciones.length && <small className="muted">Mostrando los primeros {opciones.length} de {totalOpc}. Escribe para acotar.</small>}</label>
-          {sel && esConsumible(sel.tipo)
-            ? <label className="f">Cantidad ({sel.unidad})<input type="number" min="0.01" step="any" value={cant} onChange={(e) => setCant(e.target.value)} /></label>
-            : <label className="f">Nota (opcional)<input value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Detalle de uso…" /></label>}
-        </div>
-        {sel && esConsumible(sel.tipo) && <label className="f">Nota (opcional)<input value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej. cambio preventivo, kit instalado…" /></label>}
-        {sel && <div className="card" style={{ background: 'var(--surface-alt)', padding: 12 }}>
-          <div className="row"><b>{sel.codigo} · {sel.descripcion || sel.categoria_particular}</b><Badge t={sel.tipo} /><span className="muted">{ubicacion(sel)}</span></div>
+      {canEdit && !inventoryMissing && <div className="form" style={{ marginTop: 12 }}>
+        <label className="f">Buscar en el inventario<input type="search" placeholder="Código, descripción, marca…" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        {!data.inventory_items.length ? <div className="muted">El inventario está vacío. Cárgalo en <Link to="/inventario">Repuestos y herramientas</Link>.</div> : <>
+          <ul className="picker" aria-label="Ítems del inventario">
+            {opc.lista.map((i) => <li key={i.id}><button type="button" className={i.id === itemId ? 'sel' : ''} aria-pressed={i.id === itemId} onClick={() => setItemId(i.id === itemId ? '' : i.id)}>
+              <span className="pk-main"><b>{i.codigo}</b> · {i.descripcion}{(wo.asset_id && i.asset_id === wo.asset_id) && <span className="muted"> · de este equipo</span>}</span>
+              <span className="pk-sub muted">{ubicacion(i)}</span>
+              <span className="pk-side">{esConsumible(i.tipo) ? <><b>{num(i.stock)}</b> {i.unidad} <SemaforoBadge i={i} /></> : <span className="muted">{i.tipo}</span>}</span>
+            </button></li>)}
+            {!opc.lista.length && <li className="muted" style={{ padding: 8 }}>Ningún ítem coincide con «{q}».</li>}
+          </ul>
+          <div className="muted">{opc.total > opc.lista.length ? 'Se muestran ' + opc.lista.length + ' de ' + opc.total + ': escribe para acotar.' : opc.total + ' ítem(s).'}{opc.relacionados > 0 && ' Primero aparecen los vinculados a este equipo o su área.'}</div>
+        </>}
+        {sel && <div className="card" style={{ background: 'var(--surface-alt)' }}>
+          <div><b>{sel.codigo}</b> · {sel.descripcion}</div>
           {esConsumible(sel.tipo)
-            ? <div className="muted" style={{ marginTop: 6 }}>Stock actual: <b>{num(sel.stock)} {sel.unidad}</b>{sel.valor_unitario != null && ` · Valor unitario: ${clp(sel.valor_unitario)}`} · Al agregar se descuenta del inventario.</div>
-            : <div className="muted" style={{ marginTop: 6 }}>{sel.tipo}: solo queda mencionada en esta OT, no se descuenta del inventario.</div>}
-          {esConsumible(sel.tipo) && Number(cant.replace(',', '.')) > sel.stock && <div className="alert" style={{ marginTop: 8 }}>Atención: la cantidad supera el stock disponible ({num(sel.stock)} {sel.unidad}).</div>}
+            ? <label className="f" style={{ maxWidth: 220, marginTop: 8 }}>Cantidad usada ({sel.unidad})<input type="number" inputMode="decimal" min="0" step="any" value={cant} onChange={(e) => setCant(e.target.value)} /></label>
+            : <div className="muted" style={{ marginTop: 6 }}>{sel.tipo}: solo queda mencionada en esta orden, no se descuenta del inventario.</div>}
+          {esConsumible(sel.tipo) && superaStock(parseNum(cant) ?? 0, sel.stock) && <div className="alert" style={{ marginTop: 8 }}>Atención: la cantidad supera el stock disponible ({num(toNum(sel.stock))} {sel.unidad}); no se puede registrar.</div>}
         </div>}
-        <div className="row"><button className="btn sec" disabled={busy || !sel} onClick={() => void agregar()}>{busy ? 'Guardando…' : 'Agregar a la OT'}</button></div>
+        <div className="row"><button className="btn sec" disabled={busy || !sel} onClick={agregar}>{busy ? 'Guardando…' : 'Agregar a la orden'}</button></div>
       </div>}
       {err && <div className="alert red" style={{ marginTop: 8 }}>{err}</div>}
 

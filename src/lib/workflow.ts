@@ -1,8 +1,9 @@
-import type { Asset, Assignment, Failure, FailureStatus, Profile } from './types';
+import type { Area, Asset, Assignment, Failure, FailureStatus, Profile } from './types';
+import { areaAndAncestors } from './areas';
+import { esGestor, esMantencion } from './roles';
 import { insert, uid, update } from './db';
 import { notifyEvent } from './push';
 import { uploadCommentPhotos } from './photos';
-import { esGestor, esMantencion } from './roles';
 
 /** Columnas del flujo, en orden. */
 export const STATUS_FLOW: FailureStatus[] = ['abierto', 'en_revision', 'gestion_compra', 'resuelto', 'cerrado'];
@@ -20,8 +21,8 @@ const NEXT: Record<FailureStatus, { to: FailureStatus; by: 'mant' | 'owner' | 'b
 
 export const isMantenimiento = (u: Pick<Profile, 'rol'> | null) => !!u && esMantencion(u.rol);
 
-/** Responsable del área: administradores y Planificador (gestores), o supervisor con asignación sobre el activo, un activo padre o su área. */
-export function isAreaOwner(u: Pick<Profile, 'id' | 'rol'> | null, assetId: string, assets: Asset[], assignments: Assignment[]): boolean {
+/** Responsable del área: administrador, o supervisor con asignación sobre el activo, un activo padre o su área. */
+export function isAreaOwner(u: Pick<Profile, 'id' | 'rol'> | null, assetId: string, assets: Asset[], assignments: Assignment[], areas: Area[] = []): boolean {
   if (!u) return false;
   if (esGestor(u.rol)) return true;
   if (u.rol !== 'supervisor') return false;
@@ -32,15 +33,15 @@ export function isAreaOwner(u: Pick<Profile, 'id' | 'rol'> | null, assetId: stri
   const areaIds = new Set(mine.flatMap((a) => (a.area_id ? [a.area_id] : [])));
   const assetIds = new Set(mine.flatMap((a) => (a.asset_id ? [a.asset_id] : [])));
   for (let cur: Asset | undefined = asset, hops = 0; cur && hops < 20; cur = cur.parent_id ? byId.get(cur.parent_id) : undefined, hops++) {
-    if (assetIds.has(cur.id) || (cur.area_id && areaIds.has(cur.area_id))) return true;
+    if (assetIds.has(cur.id) || (cur.area_id && areaAndAncestors(cur.area_id, areas).some((id) => areaIds.has(id)))) return true;
   }
   return false;
 }
 
 /** Estados a los que el usuario puede mover la falla desde su estado actual. */
-export function allowedTransitions(f: Pick<Failure, 'estado' | 'asset_id'>, u: Pick<Profile, 'id' | 'rol'> | null, assets: Asset[], assignments: Assignment[]): FailureStatus[] {
+export function allowedTransitions(f: Pick<Failure, 'estado' | 'asset_id'>, u: Pick<Profile, 'id' | 'rol'> | null, assets: Asset[], assignments: Assignment[], areas: Area[] = []): FailureStatus[] {
   const mant = isMantenimiento(u);
-  const owner = isAreaOwner(u, f.asset_id, assets, assignments);
+  const owner = isAreaOwner(u, f.asset_id, assets, assignments, areas);
   return NEXT[f.estado].filter((n) => (n.by === 'mant' ? mant : n.by === 'owner' ? owner : mant || owner)).map((n) => n.to);
 }
 

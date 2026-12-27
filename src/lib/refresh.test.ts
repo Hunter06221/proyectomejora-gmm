@@ -15,6 +15,7 @@ describe('refresco automático de datos', () => {
   it('solo recarga las tablas que cambian a menudo, e incluye las fallas', () => {
     expect(LIVE_TABLES).toContain('failures');
     expect(LIVE_TABLES).toContain('feedback');
+    expect(LIVE_TABLES).toContain('solpeds');
     expect(LIVE_TABLES).not.toContain('profiles');
     expect(new Set(LIVE_TABLES).size).toBe(LIVE_TABLES.length);
   });

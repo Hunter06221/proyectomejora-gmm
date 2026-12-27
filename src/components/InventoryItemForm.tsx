@@ -5,6 +5,8 @@ import { crearItem, guardarItem, subirFotoItem } from '../lib/inventoryDb';
 import PhotoAttach from './PhotoAttach';
 import { uid } from '../lib/db';
 import type { InventoryItem, InvLugar, InvTipo } from '../lib/types';
+import { areaLabel, areaOptions } from '../lib/areas';
+import { parseNum } from '../lib/inventory';
 
 export const blankItem = (): InventoryItem => ({
   id: uid(), codigo: '', codigo_provisional: false, tipo: 'Suministro/Repuesto', categoria_general: '', categoria_particular: '', descripcion: '',
@@ -14,7 +16,7 @@ export const blankItem = (): InventoryItem => ({
 });
 /** ¿El campo foto es una imagen guardada (dirección o data URL) y no solo el nombre de archivo que trae el Excel? */
 export const esFotoReal = (foto: string) => /^(https?:|data:image)/.test(foto);
-const numOrNull = (s: string) => (s.trim() === '' ? null : Number(s.replace(',', '.')));
+const numOrNull = (s: string) => (s.trim() === '' ? null : parseNum(s) ?? Number.NaN);
 
 /** Crear / editar un ítem del inventario. En un ítem nuevo, la cantidad inicial queda como movimiento de ajuste en el kardex (en el mismo paso). */
 export default function InventoryItemForm({ item, onDone }: { item: InventoryItem; onDone: () => void }) {
@@ -72,7 +74,7 @@ export default function InventoryItemForm({ item, onDone }: { item: InventoryIte
       <h3>Relación GMM, estado y valor</h3>
       <div className="grid g4">
         <label className="f">Área asignada<select value={e.area_id ?? ''} onChange={(x) => { const a = data.areas.find((y) => y.id === x.target.value); setE((v) => ({ ...v, area_id: a?.id ?? null, area: a?.nombre ?? '' })); }}>
-          <option value="">{e.area && !e.area_id ? `— (Excel: ${e.area})` : '—'}</option>{data.areas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}</select></label>
+          <option value="">{e.area && !e.area_id ? `— (Excel: ${e.area})` : '—'}</option>{areaOptions(data.areas).map((o) => <option key={o.area.id} value={o.area.id}>{areaLabel(o)}</option>)}</select></label>
         <label className="f">Activo relacionado<select value={e.asset_id ?? ''} onChange={(x) => { const a = data.assets.find((y) => y.id === x.target.value); setE((v) => ({ ...v, asset_id: a?.id ?? null, asset_tag: a?.tag ?? '', area_id: v.area_id ?? a?.area_id ?? null, area: v.area_id ? v.area : (data.areas.find((y) => y.id === a?.area_id)?.nombre ?? v.area) })); }}>
           <option value="">{e.asset_tag && !e.asset_id ? `— (Excel: ${e.asset_tag})` : '—'}</option>
           {data.assets.filter((a) => !e.area_id || a.area_id === e.area_id || a.id === e.asset_id).sort((a, b) => (a.tag || '').localeCompare(b.tag || '')).map((a) => <option key={a.id} value={a.id}>{a.tag || 'S/TAG'} · {a.tipo} {a.marca}</option>)}</select></label>

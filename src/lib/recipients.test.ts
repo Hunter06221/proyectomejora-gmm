@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { areaOwners, noticeTeam, noticeAreaAssigned, noticeCaseAssigned, noticeFailureCreated, noticeStatusChanged, type PAsset, type PAssignment, type PFailure, type PProfile } from '../../supabase/functions/send-push/recipients.ts';
+import { areaOwners, noticeAreaAssigned, noticeCaseAssigned, noticeFailureCreated, noticeStatusChanged, type PAsset, type PAssignment, type PFailure, type PProfile } from '../../supabase/functions/send-push/recipients.ts';
 
 const profiles: PProfile[] = [
   { id: 'm1', rol: 'mantenimiento' }, { id: 'm2', rol: 'mantenimiento' }, { id: 'adm', rol: 'admin' },
@@ -21,11 +21,6 @@ describe('destinatarios de avisos', () => {
     expect(noticeFailureCreated(f(), ctx('m1')).recipients.sort()).toEqual(['adm', 'm2', 's1', 's2']);
     expect(noticeFailureCreated(f(), ctx('adm')).recipients.sort()).toEqual(['m1', 'm2', 's1', 's2']); // el admin que reporta no se avisa a sí mismo
   });
-  it('aviso de falla nueva: Gerencia, Jefe de Mantención, Planificador y Mantenimiento; supervisores solo si son responsables', () => {
-    const ps: PProfile[] = [...profiles, { id: 'ger', rol: 'gerencia_operaciones' }, { id: 'jef', rol: 'jefe_mantencion' }, { id: 'pla', rol: 'planificador' }];
-    expect(noticeTeam(ps).sort()).toEqual(['adm', 'ger', 'jef', 'm1', 'm2', 'pla']);
-    expect(noticeFailureCreated(f({ asset_id: 'otra' }), { profiles: ps, assets, assignments, actor: 'x' }).recipients.sort()).toEqual(['adm', 'ger', 'jef', 'm1', 'm2', 'pla', 's3']);
-  });
   it('hallazgo y urgencia cambian el título', () => {
     expect(noticeFailureCreated(f({ tipo: 'hallazgo' }), ctx('x')).title).toBe('Nuevo hallazgo #7');
     const u = noticeFailureCreated(f({ severidad: 'urgente' }), ctx('x'));
@@ -44,5 +39,19 @@ describe('destinatarios de avisos', () => {
   it('área o equipo asignado: solo la persona a cargo', () => {
     expect(noticeAreaAssigned({ id: 'a1', profile_id: 's1', asset_id: null, area_id: 'ar1' }, 'Aluminio', ctx('adm'))).toMatchObject({ recipients: ['s1'], title: 'Se te asignó un área', body: 'Área Aluminio' });
     expect(noticeAreaAssigned({ id: 'a2', profile_id: 's2', asset_id: 'maq', area_id: null }, undefined, ctx('adm'))).toMatchObject({ recipients: ['s2'], title: 'Se te asignó un equipo', url: '/activos/maq' });
+  });
+  it('incluye nuevos roles de gestión (gerencia, jefe, planificador) y conserva Área Cristales (parent_id)', () => {
+    const extProfiles: PProfile[] = [
+      ...profiles,
+      { id: 'ger', rol: 'gerencia_operaciones' },
+      { id: 'jef', rol: 'jefe_mantencion' },
+      { id: 'pla', rol: 'planificador' },
+      { id: 'supC', rol: 'supervisor' },
+    ];
+    const areas = [{ id: 'cristales', parent_id: null }, { id: 'ar1', parent_id: 'cristales' }];
+    const extAssignments: PAssignment[] = [...assignments, { profile_id: 'supC', asset_id: null, area_id: 'cristales' }];
+    expect(areaOwners('maq', assets, extAssignments, areas).sort()).toEqual(['s1', 's2', 'supC']);
+    expect(noticeFailureCreated(f(), { profiles: extProfiles, assets, assignments: extAssignments, areas, actor: 's1' }).recipients.sort())
+      .toEqual(['adm', 'ger', 'jef', 'm1', 'm2', 'pla', 's2', 'supC']);
   });
 });

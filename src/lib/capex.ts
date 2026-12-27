@@ -1,4 +1,8 @@
 import { esConsumible } from './inventory';
+import { areaAndDescendants } from './areas';
+import { formatCLP, sumNum, toNum } from './format';
+import { hoyLocalIso } from './preventive';
+import { esGestor, esMantencion } from './roles';
 import { downtimeHours } from './kpi';
 import type {
   Area, Asset, AssetStatus, CapexDoc, CapexDocTipo, CapexEstado, CapexEtapa, CapexPrioridad, CapexProject, CapexResEstado, CapexResource,
@@ -28,12 +32,16 @@ export const DOC_EJECUTADO: CapexDocTipo[] = ['factura', 'gasto'];
 /** Estados en que puede quedar el equipo antiguo tras un reemplazo. */
 export const ESTADO_ANTIGUO: AssetStatus[] = ['desincorporado', 'fuera_servicio'];
 
-export const clp = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
+/** Montos en pesos chilenos (formato único de la App). */
+export const clp = (n: unknown) => formatCLP(toNum(n));
 export const PRIMER_ANIO = 2026;
 export const ULTIMO_ANIO = 2030;
 
 /** Años del selector: 2026–2030, el año en curso y cualquier año que ya tenga proyectos (ordenados). */
-export function aniosDisponibles(projects: Pick<CapexProject, 'anio'>[], actual = new Date().getFullYear()): number[] {
+/** Año en curso en hora de Chile. */
+export const anioActualChile = (now = new Date()) => Number(hoyLocalIso(now).slice(0, 4));
+
+export function aniosDisponibles(projects: Pick<CapexProject, 'anio'>[], actual = anioActualChile()): number[] {
   const s = new Set<number>([actual, ...projects.map((p) => p.anio)]);
   for (let y = PRIMER_ANIO; y <= ULTIMO_ANIO; y++) s.add(y);
   return [...s].sort((a, b) => a - b);
@@ -51,13 +59,13 @@ export function avanceTareas(tasks: Pick<CapexTask, 'estado'>[]): number | null 
 
 /** Valor de lo retirado de bodega por el recurso (cantidad consumida × costo unitario real). */
 export const valorRecursoBodega = (r: Pick<CapexResource, 'origen' | 'estado' | 'cantidad_consumida' | 'costo_unitario_real'>) =>
-  r.origen === 'bodega' && r.estado === 'retirado' ? r.cantidad_consumida * (r.costo_unitario_real ?? 0) : 0;
+  r.origen === 'bodega' && r.estado === 'retirado' ? toNum(r.cantidad_consumida) * toNum(r.costo_unitario_real) : 0;
 
 /** Costo estimado de un recurso (cantidad planificada × costo unitario estimado). */
-export const costoEstimadoRecurso = (r: Pick<CapexResource, 'cantidad_planificada' | 'costo_unitario_est'>) => r.cantidad_planificada * (r.costo_unitario_est ?? 0);
+export const costoEstimadoRecurso = (r: Pick<CapexResource, 'cantidad_planificada' | 'costo_unitario_est'>) => toNum(r.cantidad_planificada) * toNum(r.costo_unitario_est);
 
 /** Monto de documentos de un tipo (o lista de tipos). */
-export const sumaDocs = (docs: Pick<CapexDoc, 'tipo' | 'monto'>[], tipos: CapexDocTipo[]) => docs.filter((d) => tipos.includes(d.tipo)).reduce((s, d) => s + Number(d.monto || 0), 0);
+export const sumaDocs = (docs: Pick<CapexDoc, 'tipo' | 'monto'>[], tipos: CapexDocTipo[]) => sumNum(docs.filter((d) => tipos.includes(d.tipo)), (d) => d.monto);
 
 export interface ResumenCapex {
   proyectos: number; activos: number; proyectado: number; aprobado: number; ejecutado: number; comprometido: number; bodega: number;
@@ -75,8 +83,8 @@ export function resumenCapex(projects: CapexProject[], tasks: CapexTask[], resou
   const avances = vivos.map((p) => (p.estado === 'completado' ? 100 : avanceTareas(tasks.filter((t) => t.project_id === p.id)) ?? 0));
   return {
     proyectos: projects.length, activos: vivos.length,
-    proyectado: vivos.reduce((s, p) => s + Number(p.presupuesto_estimado || 0), 0),
-    aprobado: projects.filter((p) => CON_APROBACION.includes(p.estado)).reduce((s, p) => s + Number(p.presupuesto_aprobado ?? 0), 0),
+    proyectado: sumNum(vivos, (p) => p.presupuesto_estimado),
+    aprobado: sumNum(projects.filter((p) => CON_APROBACION.includes(p.estado)), (p) => p.presupuesto_aprobado),
     ejecutado: sumaDocs(ds, DOC_EJECUTADO), comprometido: sumaDocs(ds, ['orden_compra']),
     bodega: rs.reduce((s, r) => s + valorRecursoBodega(r), 0),
     sinValorBodega: rs.some((r) => r.origen === 'bodega' && r.estado === 'retirado' && r.costo_unitario_real == null),
@@ -101,8 +109,8 @@ export function faltante(r: Pick<CapexResource, 'origen' | 'estado' | 'cantidad_
 export function respaldoActivo(assetId: string, failures: Failure[], costDocs: Pick<CostDoc, 'failure_id' | 'monto'>[], valor: Map<string, { valor: number }>, now = new Date()) {
   const fs = failures.filter((f) => f.asset_id === assetId);
   const ids = new Set(fs.map((f) => f.id));
-  const opex = costDocs.filter((c) => c.failure_id && ids.has(c.failure_id)).reduce((s, c) => s + Number(c.monto || 0), 0);
-  const repuestos = fs.reduce((s, f) => s + (valor.get(f.id)?.valor ?? 0), 0);
+  const opex = sumNum(costDocs.filter((c) => c.failure_id && ids.has(c.failure_id)), (c) => c.monto);
+  const repuestos = sumNum(fs, (f) => valor.get(f.id)?.valor);
   const det = fs.filter((f) => f.detiene_produccion);
   return { fallas: fs.length, detenciones: det.length, horasDetencion: det.reduce((s, f) => s + downtimeHours(f, now), 0), opex, repuestos, total: opex + repuestos };
 }
@@ -131,52 +139,17 @@ export function nuevoActivoDesde(old: Asset | undefined, id: string, areaId: str
 
 /** Filtros de la cartera (van en la dirección, como en Repuestos y herramientas). */
 export interface FiltroCapex { anio: number | 'todos'; area: string; tipo: string; prioridad: string; estado: string; q: string }
-export function filtrarCapex(ps: CapexProject[], f: FiltroCapex, assets: Pick<Asset, 'id' | 'tag'>[] = []): CapexProject[] {
+export function filtrarCapex(ps: CapexProject[], f: FiltroCapex, assets: (Pick<Asset, 'id' | 'tag'> & Partial<Pick<Asset, 'area_id'>>)[] = [], areas: Area[] = []): CapexProject[] {
+  // Área madre (Cristales): incluye sus subáreas. Si el proyecto no tiene área, se usa la del activo.
+  const grupo = f.area ? areaAndDescendants(f.area, areas) : null;
+  const areaDe = (p: CapexProject) => p.area_id ?? assets.find((a) => a.id === p.asset_id)?.area_id ?? null;
   const q = f.q.trim().toLowerCase();
   const tag = (id: string | null) => assets.find((a) => a.id === id)?.tag ?? '';
   const ord: Record<CapexPrioridad, number> = { alta: 0, media: 1, baja: 2 };
-  return ps.filter((p) => (f.anio === 'todos' || p.anio === f.anio) && (!f.area || p.area_id === f.area) && (!f.tipo || p.tipo === f.tipo)
+  return ps.filter((p) => (f.anio === 'todos' || p.anio === f.anio) && (!grupo || grupo.has(areaDe(p) ?? '')) && (!f.tipo || p.tipo === f.tipo)
     && (!f.prioridad || p.prioridad === f.prioridad) && (!f.estado || p.estado === f.estado)
     && (!q || `${p.titulo} ${p.justificacion} ${p.alcance} ${tag(p.asset_id)}`.toLowerCase().includes(q)))
     .sort((a, b) => a.anio - b.anio || ord[a.prioridad] - ord[b.prioridad] || a.titulo.localeCompare(b.titulo));
-}
-
-type Hoja = { nombre: string; filas: unknown[][]; anchos?: number[] };
-interface Lookup { areas: Pick<Area, 'id' | 'nombre'>[]; assets: Pick<Asset, 'id' | 'tag' | 'tipo'>[]; profiles: Pick<Profile, 'id' | 'nombre'>[]; items: Pick<InventoryItem, 'id' | 'codigo'>[] }
-/** Libro Excel del plan CAPEX: Resumen, Proyectos, Tareas, Recursos y Documentos (solo de los proyectos indicados). */
-export function hojasCapex(titulo: string, ps: CapexProject[], tasks: CapexTask[], res: CapexResource[], docs: CapexDoc[], lk: Lookup, hoy: string): Hoja[] {
-  const ids = new Set(ps.map((p) => p.id));
-  const P = new Map(ps.map((p) => [p.id, p]));
-  const area = (id: string | null) => lk.areas.find((a) => a.id === id)?.nombre ?? '';
-  const tag = (id: string | null) => lk.assets.find((a) => a.id === id)?.tag ?? '';
-  const who = (id: string | null) => lk.profiles.find((p) => p.id === id)?.nombre ?? '';
-  const proy = (id: string) => P.get(id)?.titulo ?? '';
-  const ts = tasks.filter((t) => ids.has(t.project_id)); const rs = res.filter((r) => ids.has(r.project_id)); const ds = docs.filter((d) => ids.has(d.project_id));
-  const k = resumenCapex(ps, ts, rs, ds);
-  const ejec = (pid: string) => sumaDocs(ds.filter((d) => d.project_id === pid), DOC_EJECUTADO);
-  return [
-    { nombre: 'Resumen', anchos: [34, 18], filas: [[titulo], [`Exportado desde GMM el ${hoy}`], [],
-      ['Proyectos', k.proyectos], ['Proyectos vigentes (sin cancelados)', k.activos], ['Completados', k.completados], ['Avance promedio (%)', k.avance ?? ''],
-      ['Presupuesto proyectado', k.proyectado], ['Presupuesto aprobado', k.aprobado], ['Ejecutado real (facturas y gastos)', k.ejecutado],
-      ['Comprometido (órdenes de compra)', k.comprometido], ['Valor repuestos de bodega (aparte)', k.bodega], [],
-      ['Por tipo', 'Proyectado'], ...TIPOS.map((t) => [CAPEX_TIPO[t], ps.filter((p) => p.tipo === t && p.estado !== 'cancelado').reduce((s, p) => s + p.presupuesto_estimado, 0)])] },
-    { nombre: 'Proyectos', anchos: [6, 36, 20, 14, 8, 18, 16, 20, 14, 14, 14, 10, 12, 12, 12, 12, 40, 40],
-      filas: [['Año', 'Proyecto', 'Tipo', 'Estado', 'Prioridad', 'Área', 'Activo', 'Responsable', 'Estimado', 'Aprobado', 'Ejecutado real', 'Avance %',
-        'Inicio plan', 'Fin plan', 'Inicio real', 'Fin real', 'Justificación', 'Alcance'],
-      ...ps.map((p) => [p.anio, p.titulo, CAPEX_TIPO[p.tipo], CAPEX_ESTADO[p.estado][0], CAPEX_PRIORIDAD[p.prioridad][0], area(p.area_id), tag(p.asset_id), who(p.responsable_id),
-        p.presupuesto_estimado, p.presupuesto_aprobado ?? '', ejec(p.id), p.estado === 'completado' ? 100 : avanceTareas(ts.filter((t) => t.project_id === p.id)) ?? '',
-        p.fecha_inicio_plan ?? '', p.fecha_fin_plan ?? '', p.fecha_inicio_real ?? '', p.fecha_fin_real ?? '', p.justificacion, p.alcance])] },
-    { nombre: 'Tareas', anchos: [32, 36, 20, 12, 12, 12, 30],
-      filas: [['Proyecto', 'Tarea', 'Responsable', 'Fecha plan', 'Fecha real', 'Estado', 'Nota'],
-        ...ts.sort((a, b) => a.orden - b.orden).map((t) => [proy(t.project_id), t.titulo, who(t.responsable_id), t.fecha_plan ?? '', t.fecha_real ?? '', TAREA_ESTADO[t.estado][0], t.nota])] },
-    { nombre: 'Recursos', anchos: [32, 14, 16, 36, 8, 10, 10, 12, 12, 18, 20, 30],
-      filas: [['Proyecto', 'Origen', 'Código bodega', 'Descripción', 'Unidad', 'Cant. plan', 'Cant. usada', 'Costo u. est.', 'Costo u. real', 'Estado', 'Proveedor', 'Nota'],
-        ...rs.map((r) => [proy(r.project_id), r.origen === 'bodega' ? 'Bodega' : 'Compra directa', lk.items.find((i) => i.id === r.item_id)?.codigo ?? '', r.descripcion, r.unidad,
-          r.cantidad_planificada, r.cantidad_consumida, r.costo_unitario_est ?? '', r.costo_unitario_real ?? '', RECURSO_ESTADO[r.estado][0], r.proveedor, r.nota])] },
-    { nombre: 'Documentos', anchos: [32, 16, 14, 22, 30, 12, 14],
-      filas: [['Proyecto', 'Tipo', 'N° documento', 'Proveedor', 'Descripción', 'Fecha', 'Monto'],
-        ...ds.sort((a, b) => a.fecha.localeCompare(b.fecha)).map((d) => [proy(d.project_id), DOC_TIPO[d.tipo], d.numero, d.proveedor, d.descripcion, d.fecha, d.monto])] },
-  ];
 }
 
 /** Proyecto en blanco para el formulario «Nuevo proyecto CAPEX». */
@@ -187,4 +160,58 @@ export function proyectoEnBlanco(id: string, anio: number, creadoPor: string | n
     justificacion: '', alcance: '', presupuesto_estimado: 0, presupuesto_aprobado: null, fecha_inicio_plan: null, fecha_fin_plan: null,
     fecha_inicio_real: null, fecha_fin_real: null, creado_por: creadoPor, creado: ahora, actualizado: ahora,
   };
+}
+
+/**
+ * Monto escrito a mano en formato chileno → número (null si está vacío, NaN si no es válido).
+ * Con coma, el punto es separador de miles («1.500,50»). Solo con punto: si cada grupo tras un punto tiene 3 dígitos es miles
+ * («1.500» → 1500, «1.500.000»); si no, es decimal («1500.50» → 1500,5).
+ */
+export function parseMonto(v: string): number | null {
+  const t = v.replace(/\s|\$/g, '').trim();
+  if (!t) return null;
+  let norm: string;
+  if (t.includes(',')) {
+    if ((t.match(/,/g) ?? []).length > 1) return NaN;
+    norm = t.replace(/\./g, '').replace(',', '.');
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(t)) norm = t.replace(/\./g, '');
+  else norm = t;
+  if (!/^\d*(\.\d+)?$/.test(norm) || norm === '' || norm === '.') return NaN;
+  return Number(norm);
+}
+
+/** Proyecto activo = no completado ni cancelado (Mantenimiento registra ejecución solo aquí). */
+export const proyectoActivo = (p: Pick<CapexProject, 'estado'>) => p.estado !== 'completado' && p.estado !== 'cancelado';
+
+export interface PermisosCapex {
+  /** Crear/editar proyecto, estado, presupuesto y cancelar: solo gestores. */
+  proyecto: boolean;
+  /** Documentos financieros CAPEX: solo gestores. */
+  documentos: boolean;
+  /** Ejecutar reemplazo de activo: solo gestores. */
+  reemplazo: boolean;
+  /** Tareas, fotos, bitácora y recursos (planificar, retirar, devolver): gestores siempre; Mantenimiento en proyecto activo. */
+  ejecucion: boolean;
+  /** Devolver bodega en proyecto cerrado: solo gestores. */
+  devolverCerrado: boolean;
+  /** Exportar el Excel del plan CAPEX (lectura). */
+  exportar: boolean;
+}
+/** Permisos de la interfaz CAPEX por rol (la base de datos aplica las mismas reglas). Supervisor: todo en solo lectura. */
+export function permisosCapex(rol: string | null | undefined, p?: Pick<CapexProject, 'estado'> | null): PermisosCapex {
+  const g = esGestor(rol);
+  const m = esMantencion(rol);
+  const activo = !p || proyectoActivo(p);
+  return { proyecto: g, documentos: g, reemplazo: g, ejecucion: g || (m && activo), devolverCerrado: g, exportar: true };
+}
+
+/** ¿Puede marcar el activo como etiquetado (quitar Tag/QR pendiente)? Solo los 4 gestores. */
+export const puedeMarcarEtiquetado = (rol: string | null | undefined) => esGestor(rol);
+
+/** Etiqueta del movimiento CAPEX en el kardex. */
+export function etiquetaMovCapex(m: { tipo: string; anula_id?: string | null }): [string, string] {
+  if (m.anula_id) return ['Devuelto desde CAPEX', 'info'];
+  if (m.tipo === 'consumo') return ['Consumo en CAPEX', 'warn'];
+  if (m.tipo === 'uso') return ['Uso en CAPEX (sin descuento)', ''];
+  return [m.tipo, ''];
 }

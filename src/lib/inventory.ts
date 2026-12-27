@@ -1,4 +1,5 @@
-import type { Area, Asset, FailureStatus, InvLugar, InvTipo, InventoryItem, InventoryMovement, Profile, WOStatus } from './types';
+import type { WOStatus, Area, Asset, FailureStatus, InvLugar, InvTipo, InventoryItem, InventoryMovement, Profile } from './types';
+import { toNum } from './format';
 import { esGestor } from './roles';
 
 /** Tipos del Excel de levantamiento (hoja «Listas»), con el prefijo de su código PPP-CCC-NNNN. */
@@ -44,11 +45,12 @@ export const SEMAFORO: Record<Semaforo, [string, string]> = {
   rojo: ['Cantidad insuficiente', 'bad'], amarillo: ['Atención', 'warn'], verde: ['Cantidad suficiente', 'ok'], gris: ['Sin definir', ''],
 };
 /** Semáforo de stock: ≤ umbral rojo → Rojo; ≤ umbral amarillo → Amarillo; sobre él → Verde; sin umbrales → Gris («Sin definir»). */
-export function semaforo(stock: number, rojo: number | null | undefined, amarillo: number | null | undefined): Semaforo {
-  const r = rojo ?? null; const a = amarillo ?? null;
+export function semaforo(stock: number | string, rojo: number | string | null | undefined, amarillo: number | string | null | undefined): Semaforo {
+  const st = toNum(stock);
+  const r = rojo == null || rojo === '' ? null : toNum(rojo); const a = amarillo == null || amarillo === '' ? null : toNum(amarillo);
   if (r == null && a == null) return 'gris';
-  if (r != null && stock <= r) return 'rojo';
-  if (a != null && stock <= a) return 'amarillo';
+  if (r != null && st <= r) return 'rojo';
+  if (a != null && st <= a) return 'amarillo';
   return 'verde';
 }
 /** Valida los umbrales de un ítem; devuelve el error o null. */
@@ -218,16 +220,12 @@ export function valorPorFalla(movs: InventoryMovement[]): Map<string, { valor: n
   movs.forEach((m) => {
     if (!m.failure_id || !(m.tipo === 'consumo' || m.anula_id)) return;
     const cur = out.get(m.failure_id) ?? { valor: 0, sin_valor: false };
-    cur.valor += -m.cantidad * (m.valor_unitario ?? 0);
+    cur.valor += -toNum(m.cantidad) * toNum(m.valor_unitario ?? 0);
     if (m.tipo === 'consumo' && m.valor_unitario == null) cur.sin_valor = true;
     out.set(m.failure_id, cur);
   });
   return out;
 }
-
-/** ¿Se pueden agregar o quitar repuestos de la falla? Mantención mientras la falla esté abierta; resuelta o cerrada, solo administradores o Planificador. */
-export const repuestosEditables = (estado: FailureStatus, rol: Profile['rol'] | undefined) =>
-  esGestor(rol) || (rol === 'mantenimiento' && estado !== 'resuelto' && estado !== 'cerrado');
 
 /** Valor neto de repuestos e insumos consumidos por orden de trabajo (igual que la vista inventario_valor_ordenes). */
 export function valorPorOrden(movs: InventoryMovement[]): Map<string, { valor: number; sin_valor: boolean }> {
@@ -235,16 +233,20 @@ export function valorPorOrden(movs: InventoryMovement[]): Map<string, { valor: n
   movs.forEach((m) => {
     if (!m.work_order_id || !(m.tipo === 'consumo' || m.anula_id)) return;
     const cur = out.get(m.work_order_id) ?? { valor: 0, sin_valor: false };
-    cur.valor += -m.cantidad * (m.valor_unitario ?? 0);
+    cur.valor += -toNum(m.cantidad) * toNum(m.valor_unitario ?? 0);
     if (m.tipo === 'consumo' && m.valor_unitario == null) cur.sin_valor = true;
     out.set(m.work_order_id, cur);
   });
   return out;
 }
 
-/** ¿Se pueden agregar o quitar repuestos de la OT? Mantención mientras no esté completada; completada, solo gestores. */
+/** ¿Se pueden agregar o quitar repuestos de una OT? Mantención mientras no esté completada; completada, solo gestores. */
 export const repuestosOtEditables = (estado: WOStatus, rol: Profile['rol'] | undefined) =>
   esGestor(rol) || (rol === 'mantenimiento' && estado !== 'completada');
+
+/** ¿Se pueden agregar o quitar repuestos de la falla? Mantención mientras la falla esté abierta; resuelta o cerrada, solo administradores o Planificador. */
+export const repuestosEditables = (estado: FailureStatus, rol: Profile['rol'] | undefined) =>
+  esGestor(rol) || (rol === 'mantenimiento' && estado !== 'resuelto' && estado !== 'cerrado');
 
 /**
  * Lista del selector de la falla: filtra por texto y ordena primero lo vinculado al equipo de la falla, luego a su área, luego por código.
@@ -284,3 +286,22 @@ export function hojaLevantamiento(items: InventoryItem[], hoy: string, areas: Pi
     HEAD_LEVANTAMIENTO, ...filas,
   ];
 }
+
+/** ¿La cantidad pedida supera el stock disponible? (el stock nunca puede quedar negativo). */
+export const superaStock = (cantidad: number, stock: number | string) => cantidad > toNum(stock);
+
+/**
+ * Cantidad sugerida para reponer un ítem: llegar al umbral amarillo (o al rojo si no hay amarillo) más una unidad,
+ * y al menos 1. Sin umbrales, 1.
+ */
+export function cantidadReposicion(i: Pick<InventoryItem, 'stock' | 'umbral_rojo' | 'umbral_amarillo'>): number {
+  const objetivo = i.umbral_amarillo ?? i.umbral_rojo;
+  if (objetivo == null) return 1;
+  return Math.max(1, Math.ceil(toNum(objetivo) - toNum(i.stock) + 1));
+}
+
+/** ¿El ítem está en rojo o amarillo (stock bajo) y corresponde ofrecer «Solicitar reposición»? */
+export const stockBajo = (i: Pick<InventoryItem, 'stock' | 'umbral_rojo' | 'umbral_amarillo'>) => ['rojo', 'amarillo'].includes(semaforo(i.stock, i.umbral_rojo, i.umbral_amarillo));
+
+/** Dirección de la nueva SOLPED precargada para reponer un ítem (origen «Abastecimiento de stock»). */
+export const enlaceReposicion = (itemId: string) => `/compras/nueva?origen=stock&item=${encodeURIComponent(itemId)}`;

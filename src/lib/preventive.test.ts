@@ -5,6 +5,10 @@ import {
   calcularSemaforo,
   etiquetaPerfil,
   historialPreventivo,
+  FRECUENCIA_DIAS,
+  FRECUENCIA_LABEL,
+  FRECUENCIAS,
+  frecuenciaLabel,
   inferirFrecuencia,
   normalizarFrecuencia,
   tieneOtAbierta,
@@ -139,5 +143,29 @@ describe('OT abierta, historial combinado y desambiguación de perfiles', () => 
     expect(etiquetaPerfil(profiles[0], profiles)).toBe('Francisco Cáceres (Administrador)');
     expect(etiquetaPerfil(profiles[1], profiles)).toBe('Francisco Cáceres (Mantenimiento)');
     expect(etiquetaPerfil(profiles[2], profiles)).toBe('Julio Bustos');
+  });
+});
+
+describe('frecuencia bimensual (ajustes prueba de fuego)', () => {
+  it('está disponible como «Bimensual» entre mensual y trimestral, con 60 días aproximados', () => {
+    expect(FRECUENCIAS).toEqual(['semanal', 'mensual', 'bimensual', 'trimestral', 'semestral', 'anual', 'imprevistos']);
+    expect(FRECUENCIA_LABEL.bimensual).toBe('Bimensual');
+    expect(FRECUENCIA_DIAS.bimensual).toBe(60);
+    expect(frecuenciaLabel('bimensual')).toBe('Bimensual');
+    expect(inferirFrecuencia({ frecuencia: 'bimensual', frecuencia_dias: 60 })).toBe('bimensual');
+  });
+
+  it('suma exactamente 2 meses desde la fecha de cierre, ajustando fin de mes', () => {
+    expect(calcularProximaFecha('2026-12-26', 'bimensual')).toBe('2027-02-26');
+    expect(calcularProximaFecha('2026-12-31', 'bimensual')).toBe('2027-02-28');
+    expect(calcularProximaFecha('2027-12-31', 'bimensual')).toBe('2028-02-29'); // año bisiesto
+    expect(calcularProximaFecha('2026-11-15', 'bimensual')).toBe('2027-01-15');
+  });
+
+  it('reconoce «Bimensual», «bimestral» y «bimestre» al importar desde Excel', () => {
+    expect(normalizarFrecuencia('Bimensual')).toBe('bimensual');
+    expect(normalizarFrecuencia('BIMENSUAL')).toBe('bimensual');
+    expect(normalizarFrecuencia('bimestral')).toBe('bimensual');
+    expect(normalizarFrecuencia('Bimestre')).toBe('bimensual');
   });
 });
